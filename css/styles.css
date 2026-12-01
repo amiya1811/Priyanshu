@@ -1017,7 +1017,7 @@ body.cursor-active #cursor-label {
 .ref2-portrait-wrap {
   position: relative;
   z-index: 2;
-  height: min(calc(100vh - var(--nav-h) - 28px), 700px);
+  height: min(calc(100vh - var(--nav-h) - 36px), 740px);
   margin-top: 12px;
   display: flex;
   align-items: flex-end;
@@ -1028,7 +1028,7 @@ body.cursor-active #cursor-label {
 .ref2-portrait-img {
   height: 100%;
   width: auto;
-  max-width: min(92vw, 640px);
+  max-width: min(95vw, 940px);
   object-fit: contain;
   object-position: bottom center;
   filter: contrast(1.05);
