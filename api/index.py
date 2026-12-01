@@ -970,17 +970,31 @@ def delete_reel(reel_id: str, x_admin_token: Optional[str] = Header(default=None
         conn.close()
 
 
-# Local dev convenience (Vercel serves static files via Edge CDN directly)
-if os.environ.get("VERCEL") != "1":
-    from fastapi.responses import FileResponse
-    from fastapi.staticfiles import StaticFiles
+# Root HTML & static assets (served via Vercel Edge CDN when framework=null,
+# and also handled directly if Vercel routes / or static paths to FastAPI)
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
-    @app.get("/")
-    def local_root():
-        return FileResponse(os.path.join(BASE_DIR, "index.html"))
 
-    for _sub in ("css", "js"):
-        _sub_path = os.path.join(BASE_DIR, _sub)
-        if os.path.isdir(_sub_path):
-            app.mount(f"/{_sub}", StaticFiles(directory=_sub_path), name=_sub)
+def _serve_index_html():
+    index_path = os.path.join(BASE_DIR, "index.html")
+    if not os.path.isfile(index_path):
+        raise HTTPException(status_code=404, detail="index.html not found")
+    return FileResponse(index_path, media_type="text/html")
+
+
+@app.get("/", include_in_schema=False)
+def serve_root():
+    return _serve_index_html()
+
+
+@app.get("/index.html", include_in_schema=False)
+def serve_index_alias():
+    return _serve_index_html()
+
+
+for _sub in ("css", "js"):
+    _sub_path = os.path.join(BASE_DIR, _sub)
+    if os.path.isdir(_sub_path):
+        app.mount(f"/{_sub}", StaticFiles(directory=_sub_path), name=_sub)
 
