@@ -897,43 +897,12 @@
       statusEl.textContent = "";
     });
 
-    async function uploadMediaAsset(kind, fileOrBlob, mimeType, fileName, tok) {
-      let usePresigned = false;
-      let presignInfo = null;
-      try {
-        const preRes = await fetch("/api/admin/presign-upload", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Admin-Token": tok
-          },
-          body: JSON.stringify({ kind, mimeType, fileName })
-        });
-        if (preRes.ok) {
-          presignInfo = await preRes.json();
-          if (presignInfo.mode === "presigned") {
-            usePresigned = true;
-          }
-        } else if (preRes.status === 503) {
-          const err = await preRes.json().catch(() => ({}));
-          throw new Error(err.detail || "Object storage not configured.");
-        }
-      } catch (err) {
-        if (err && err.message && err.message.includes("Object storage")) throw err;
-      }
-
-      if (usePresigned && presignInfo) {
-        const putRes = await fetch(presignInfo.uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": presignInfo.contentType || mimeType },
-          body: fileOrBlob
-        });
-        if (!putRes.ok) throw new Error(`Direct ${kind} upload to storage failed`);
-        return {
-          objectKey: presignInfo.objectKey,
-          publicUrl: presignInfo.publicUrl,
-          byteSize: fileOrBlob.size || 0
-        };
+    async function uploadMediaAsset(kind, fileOrBlob, mimeType, _fileName, tok) {
+      const isLocal = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+      if (!isLocal && (fileOrBlob.size || 0) > 4 * 1024 * 1024) {
+        throw new Error(
+          `${kind === "video" ? "Video" : "Image"} exceeds Vercel's 4 MB serverless direct-to-PostgreSQL upload limit without external object storage. Please compress under 4 MB.`
+        );
       }
 
       const blobRes = await fetch(`/api/upload-blob?kind=${encodeURIComponent(kind)}`, {
@@ -944,9 +913,21 @@
         },
         body: fileOrBlob
       });
-      if (!blobRes.ok) throw new Error(`${kind} upload failed`);
+
+      if (blobRes.status === 413) {
+        throw new Error("File exceeds Vercel's 4 MB serverless upload limit.");
+      }
+      if (!blobRes.ok) {
+        const err = await blobRes.json().catch(() => ({}));
+        throw new Error(err.detail || err.error || `${kind} upload failed`);
+      }
+
       const blobJson = await blobRes.json();
-      return { blobId: blobJson.blobId, byteSize: blobJson.byteSize || fileOrBlob.size || 0 };
+      return {
+        blobId: blobJson.blobId,
+        assetKey: blobJson.assetKey,
+        byteSize: blobJson.byteSize || fileOrBlob.size || 0
+      };
     }
 
     reelForm.addEventListener("submit", async (e) => {
@@ -1025,17 +1006,9 @@
 
         const mediaFields = {
           ...(videoUpload && videoUpload.blobId ? { videoBlobId: videoUpload.blobId } : {}),
-          ...(videoUpload && videoUpload.publicUrl ? {
-            videoKey: videoUpload.objectKey,
-            videoUrl: videoUpload.publicUrl,
-            videoSize: videoUpload.byteSize
-          } : {}),
+          ...(videoUpload && videoUpload.assetKey ? { videoAssetKey: videoUpload.assetKey, videoSize: videoUpload.byteSize } : {}),
           ...(thumbUpload && thumbUpload.blobId ? { thumbBlobId: thumbUpload.blobId } : {}),
-          ...(thumbUpload && thumbUpload.publicUrl ? {
-            thumbKey: thumbUpload.objectKey,
-            thumbUrl: thumbUpload.publicUrl,
-            thumbSize: thumbUpload.byteSize
-          } : {})
+          ...(thumbUpload && thumbUpload.assetKey ? { thumbAssetKey: thumbUpload.assetKey, thumbSize: thumbUpload.byteSize } : {})
         };
 
         const encodedDesc = encodeSlotMeta(

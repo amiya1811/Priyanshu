@@ -1,29 +1,28 @@
 """
 Priyanshu Nishad Portfolio — Vercel Serverless Python Backend (FastAPI)
-- Production: Neon PostgreSQL (DATABASE_URL) + Cloudflare R2 (presigned direct uploads & CDN redirects)
+- Production: Neon PostgreSQL (DATABASE_URL) with BYTEA storage for non-video assets & small direct uploads
 - Local Fallback: SQLite database/portfolio.db (when DATABASE_URL is unset)
 """
 
 import hashlib
 import hmac
-import json
 import os
 import re
 import sqlite3
-import tempfile
 import urllib.parse
-import urllib.request
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SQLITE_DB_PATH = os.path.join(BASE_DIR, "database", "portfolio.db")
 CHUNK_SIZE = 262144
+MAX_PG_BLOB_BYTES = 4 * 1024 * 1024  # Safe cap under Vercel's 4.5 MB serverless request/response limit
 
 app = FastAPI(title="Priyanshu Nishad Portfolio API", docs_url=None, redoc_url=None)
 
@@ -45,7 +44,7 @@ app.add_middleware(
 # ==============================================================================
 
 def get_database_url() -> str:
-    url = os.environ.get("DATABASE_URL", "").strip()
+    url = os.environ.get("DATABASE_URL", "").strip().strip('"').strip("'")
     if not url:
         return ""
     if url.startswith("postgres://"):
@@ -60,23 +59,6 @@ def is_postgres_mode() -> bool:
     return bool(get_database_url())
 
 
-def get_r2_config() -> Optional[dict]:
-    endpoint = os.environ.get("R2_ENDPOINT_URL", "").strip().rstrip("/")
-    access_key = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
-    secret_key = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
-    bucket = os.environ.get("R2_BUCKET_NAME", "").strip()
-    public_base = os.environ.get("R2_PUBLIC_BASE_URL", "").strip().rstrip("/")
-    if endpoint and access_key and secret_key and bucket and public_base:
-        return {
-            "endpoint": endpoint,
-            "access_key": access_key,
-            "secret_key": secret_key,
-            "bucket": bucket,
-            "public_base": public_base,
-        }
-    return None
-
-
 def hash_password(password: str, salt_hex: str) -> str:
     return hashlib.pbkdf2_hmac(
         "sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), 120000
@@ -88,119 +70,28 @@ def slugify(text: str) -> str:
     return (slug[:36] or "reel") + "-" + uuid.uuid4().hex[:6]
 
 
-# ==============================================================================
-# PURE-PYTHON AWS SIGV4 PRESIGNER & DELETE FOR CLOUDFLARE R2
-# ==============================================================================
+def _parse_byte_range(range_header: Optional[str], total_size: int) -> tuple[int, int, int]:
+    """Parse HTTP Range header; returns (status_code, start, end) with 416 on invalid range."""
+    if not range_header or total_size <= 0:
+        return (200, 0, max(0, total_size - 1))
+    m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
+    if not m:
+        return (200, 0, total_size - 1)
+    s_str, e_str = m.groups()
+    if s_str:
+        start = int(s_str)
+        end = int(e_str) if e_str else total_size - 1
+    elif e_str:
+        suffix = int(e_str)
+        start = max(0, total_size - suffix)
+        end = total_size - 1
+    else:
+        return (200, 0, total_size - 1)
 
-def _sign(key: bytes, msg: str) -> bytes:
-    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
-
-
-def _signing_key(secret_key: str, date_stamp: str, region: str = "auto", service: str = "s3") -> bytes:
-    k_date = _sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
-    k_region = _sign(k_date, region)
-    k_service = _sign(k_region, service)
-    return _sign(k_service, "aws4_request")
-
-
-def presign_r2_put(object_key: str, content_type: str, expires: int = 900) -> str:
-    cfg = get_r2_config()
-    if not cfg:
-        raise RuntimeError("R2 object storage is not configured")
-
-    parsed = urllib.parse.urlparse(cfg["endpoint"])
-    host = parsed.netloc
-    scheme = parsed.scheme or "https"
-
-    now = datetime.now(timezone.utc)
-    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
-    date_stamp = now.strftime("%Y%m%d")
-    region = "auto"
-    service = "s3"
-    credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
-
-    encoded_key = urllib.parse.quote(object_key.lstrip("/"), safe="/-_.~")
-    canonical_uri = f"/{cfg['bucket']}/{encoded_key}"
-
-    params = {
-        "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
-        "X-Amz-Credential": f"{cfg['access_key']}/{credential_scope}",
-        "X-Amz-Date": amz_date,
-        "X-Amz-Expires": str(expires),
-        "X-Amz-SignedHeaders": "content-type;host",
-    }
-    canonical_qs = "&".join(
-        f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
-        for k, v in sorted(params.items())
-    )
-    canonical_headers = f"content-type:{content_type}\nhost:{host}\n"
-    signed_headers = "content-type;host"
-    canonical_request = "\n".join(
-        ["PUT", canonical_uri, canonical_qs, canonical_headers, signed_headers, "UNSIGNED-PAYLOAD"]
-    )
-    string_to_sign = "\n".join(
-        [
-            "AWS4-HMAC-SHA256",
-            amz_date,
-            credential_scope,
-            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
-        ]
-    )
-    sig_key = _signing_key(cfg["secret_key"], date_stamp, region, service)
-    signature = hmac.new(sig_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{scheme}://{host}{canonical_uri}?{canonical_qs}&X-Amz-Signature={signature}"
-
-
-def delete_r2_object(object_key: str):
-    cfg = get_r2_config()
-    if not cfg or not object_key:
-        return
-    try:
-        parsed = urllib.parse.urlparse(cfg["endpoint"])
-        host = parsed.netloc
-        scheme = parsed.scheme or "https"
-        now = datetime.now(timezone.utc)
-        amz_date = now.strftime("%Y%m%dT%H%M%SZ")
-        date_stamp = now.strftime("%Y%m%d")
-        region = "auto"
-        service = "s3"
-        credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
-
-        encoded_key = urllib.parse.quote(object_key.lstrip("/"), safe="/-_.~")
-        canonical_uri = f"/{cfg['bucket']}/{encoded_key}"
-        payload_hash = hashlib.sha256(b"").hexdigest()
-        canonical_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-        signed_headers = "host;x-amz-content-sha256;x-amz-date"
-        canonical_request = "\n".join(
-            ["DELETE", canonical_uri, "", canonical_headers, signed_headers, payload_hash]
-        )
-        string_to_sign = "\n".join(
-            [
-                "AWS4-HMAC-SHA256",
-                amz_date,
-                credential_scope,
-                hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
-            ]
-        )
-        sig_key = _signing_key(cfg["secret_key"], date_stamp, region, service)
-        signature = hmac.new(sig_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
-        auth_hdr = (
-            f"AWS4-HMAC-SHA256 Credential={cfg['access_key']}/{credential_scope}, "
-            f"SignedHeaders={signed_headers}, Signature={signature}"
-        )
-        req = urllib.request.Request(
-            f"{scheme}://{host}{canonical_uri}",
-            method="DELETE",
-            headers={
-                "Host": host,
-                "x-amz-date": amz_date,
-                "x-amz-content-sha256": payload_hash,
-                "Authorization": auth_hdr,
-            },
-        )
-        urllib.request.urlopen(req, timeout=8).read()
-    except Exception:
-        pass
+    if start >= total_size or start > end:
+        return (416, start, end)
+    end = min(end, total_size - 1)
+    return (206, start, end)
 
 
 # ==============================================================================
@@ -232,8 +123,15 @@ def sqlite_connect(readonly: bool = True):
     return conn
 
 
-def serialize_reel(row: dict) -> dict:
+def serialize_reel(row: dict, pg_mode: bool = False) -> dict:
     rid = row["id"]
+    if pg_mode:
+        video_url = (row.get("video_url") or "").strip()
+        thumb_url = (row.get("thumb_url") or "").strip()
+    else:
+        video_url = (row.get("video_url") or "").strip() or f"/media/video/{urllib.parse.quote(rid)}"
+        thumb_url = (row.get("thumb_url") or "").strip() or f"/media/thumb/{urllib.parse.quote(rid)}"
+
     return {
         "id": rid,
         "title": row["title"],
@@ -245,8 +143,9 @@ def serialize_reel(row: dict) -> dict:
         "desc": row["description"],
         "ref1Featured": bool(row["ref1_featured"]),
         "isUserAdded": bool(row["is_user_added"]),
-        "videoUrl": row.get("video_url") or f"/media/video/{urllib.parse.quote(rid)}",
-        "thumbUrl": row.get("thumb_url") or f"/media/thumb/{urllib.parse.quote(rid)}",
+        "hasVideo": bool(video_url),
+        "videoUrl": video_url,
+        "thumbUrl": thumb_url,
     }
 
 
@@ -282,16 +181,26 @@ def require_admin(x_admin_token: Optional[str]) -> str:
 
 @app.get("/api/health")
 def health_check():
-    pg_mode = is_postgres_mode()
-    r2_configured = bool(get_r2_config())
-    if pg_mode:
+    if is_postgres_mode():
         with pg_connect() as conn:
             cnt = conn.execute("SELECT COUNT(*) AS c FROM reels").fetchone()["c"]
-        return {"status": "ok", "database": "postgresql", "objectStorage": "r2" if r2_configured else "none", "reelsCount": cnt}
+            assets_cnt = conn.execute("SELECT COUNT(*) AS c FROM site_assets").fetchone()["c"]
+        return {
+            "status": "ok",
+            "database": "postgresql",
+            "mediaStorage": "postgres_bytea",
+            "reelsCount": cnt,
+            "assetsCount": assets_cnt,
+        }
     conn = sqlite_connect(readonly=True)
     try:
         cnt = conn.execute("SELECT COUNT(*) FROM reels").fetchone()[0]
-        return {"status": "ok", "database": "sqlite", "objectStorage": "local_blob", "reelsCount": cnt}
+        return {
+            "status": "ok",
+            "database": "sqlite",
+            "mediaStorage": "local_blob",
+            "reelsCount": cnt,
+        }
     finally:
         conn.close()
 
@@ -309,7 +218,7 @@ def get_reels():
                 """
             ).fetchall()
             return JSONResponse(
-                content={"reels": [serialize_reel(dict(r)) for r in rows]},
+                content={"reels": [serialize_reel(dict(r), pg_mode=True) for r in rows]},
                 headers={"Cache-Control": "no-store"},
             )
     conn = sqlite_connect(readonly=True)
@@ -323,7 +232,7 @@ def get_reels():
             """
         ).fetchall()
         return JSONResponse(
-            content={"reels": [serialize_reel(dict(r)) for r in rows]},
+            content={"reels": [serialize_reel(dict(r), pg_mode=False) for r in rows]},
             headers={"Cache-Control": "no-store"},
         )
     finally:
@@ -337,28 +246,88 @@ def get_reels():
 @app.get("/media/{group}/{ident:path}")
 def serve_media(group: str, ident: str, request: Request):
     if is_postgres_mode():
-        with pg_connect() as conn:
-            target_url = None
-            if group == "video":
-                row = conn.execute("SELECT video_url FROM reels WHERE id = %s", (ident,)).fetchone()
-                if row:
-                    target_url = row["video_url"]
-            elif group == "thumb":
-                row = conn.execute("SELECT thumb_url FROM reels WHERE id = %s", (ident,)).fetchone()
-                if row:
-                    target_url = row["thumb_url"]
-            elif group == "asset":
-                row = conn.execute("SELECT public_url FROM site_assets WHERE key = %s", (ident,)).fetchone()
-                if row:
-                    target_url = row["public_url"]
+        if group == "asset":
+            asset_key = ident
+        elif group == "thumb":
+            asset_key = f"thumb:{ident}"
+        elif group == "video":
+            asset_key = f"video:{ident}"
+        else:
+            raise HTTPException(status_code=404, detail="Unknown media group")
 
-            if not target_url:
+        with pg_connect() as conn:
+            row = conn.execute(
+                """
+                SELECT key, kind, mime_type, byte_size, sha256, public_url, (data IS NOT NULL) AS has_data
+                FROM site_assets
+                WHERE key = %s
+                """,
+                (asset_key,),
+            ).fetchone()
+
+            if not row:
+                if group == "video":
+                    r_row = conn.execute("SELECT video_url FROM reels WHERE id = %s", (ident,)).fetchone()
+                    ext_url = (r_row["video_url"] or "").strip() if r_row else ""
+                    if ext_url.startswith(("http://", "https://")):
+                        return RedirectResponse(url=ext_url, status_code=307, headers={"Cache-Control": "public, max-age=300"})
+                    raise HTTPException(status_code=404, detail="Video not uploaded yet")
+                if group == "thumb":
+                    r_row = conn.execute("SELECT thumb_url FROM reels WHERE id = %s", (ident,)).fetchone()
+                    ext_url = (r_row["thumb_url"] or "").strip() if r_row else ""
+                    if ext_url.startswith(("http://", "https://")):
+                        return RedirectResponse(url=ext_url, status_code=307, headers={"Cache-Control": "public, max-age=300"})
                 raise HTTPException(status_code=404, detail="Media not found")
-            return RedirectResponse(
-                url=target_url,
-                status_code=307,
-                headers={"Cache-Control": "public, max-age=300"},
-            )
+
+            if not row["has_data"]:
+                ext_url = (row["public_url"] or "").strip()
+                if ext_url.startswith(("http://", "https://")):
+                    return RedirectResponse(url=ext_url, status_code=307, headers={"Cache-Control": "public, max-age=300"})
+                raise HTTPException(status_code=404, detail="Media binary unavailable")
+
+            etag = f'"{row["sha256"]}"' if row.get("sha256") else None
+            cache_ctrl = "public, max-age=3600" if group == "asset" else "public, max-age=300"
+            if etag and request.headers.get("if-none-match", "").strip() == etag:
+                return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_ctrl})
+
+            total_size = int(row["byte_size"] or 0)
+            mime_type = row["mime_type"] or "application/octet-stream"
+            status, start, end = _parse_byte_range(request.headers.get("range"), total_size)
+
+            if status == 416:
+                return JSONResponse(
+                    status_code=416,
+                    content={"error": "Range Not Satisfiable"},
+                    headers={"Content-Range": f"bytes */{total_size}"},
+                )
+
+            req_len = max(0, end - start + 1) if total_size > 0 else 0
+            if total_size == 0:
+                slice_bytes = b""
+            elif status == 206:
+                d_row = conn.execute(
+                    "SELECT substr(data, %s, %s) AS chunk FROM site_assets WHERE key = %s",
+                    (start + 1, req_len, asset_key),
+                ).fetchone()
+                slice_bytes = bytes(d_row["chunk"] or b"") if d_row else b""
+            else:
+                d_row = conn.execute(
+                    "SELECT data AS chunk FROM site_assets WHERE key = %s",
+                    (asset_key,),
+                ).fetchone()
+                slice_bytes = bytes(d_row["chunk"] or b"") if d_row else b""
+
+            headers = {
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(len(slice_bytes)),
+                "Cache-Control": cache_ctrl,
+            }
+            if etag:
+                headers["ETag"] = etag
+            if status == 206:
+                headers["Content-Range"] = f"bytes {start}-{end}/{total_size}"
+
+            return Response(content=slice_bytes, status_code=status, media_type=mime_type, headers=headers)
 
     # Local SQLite fallback with HTTP 206 byte-range streaming
     if group == "video":
@@ -649,7 +618,8 @@ def delete_message(msg_id: int, x_admin_token: Optional[str] = Header(default=No
 
 
 # ==============================================================================
-# MEDIA UPLOAD (PRESIGNED DIRECT-TO-R2 FOR PRODUCTION, BLOB FOR LOCAL SQLITE)
+# MEDIA UPLOAD (NEON POSTGRESQL BYTEA FOR PRODUCTION, BLOB FOR LOCAL SQLITE)
+# Note: Vercel Serverless Functions limit request bodies to 4.5 MB.
 # ==============================================================================
 
 @app.post("/api/admin/presign-upload")
@@ -664,42 +634,19 @@ async def presign_upload(request: Request, x_admin_token: Optional[str] = Header
     if kind not in {"video", "thumbnail"}:
         raise HTTPException(status_code=400, detail="Invalid upload kind.")
 
-    cfg = get_r2_config()
-    if not cfg:
-        if is_postgres_mode():
-            raise HTTPException(status_code=503, detail="Object storage (R2_*) environment variables are not configured.")
-        return {"mode": "local_blob"}
-
-    mime_type = str(payload.get("mimeType") or ("video/mp4" if kind == "video" else "image/jpeg"))
-    raw_name = str(payload.get("fileName") or ("upload.mp4" if kind == "video" else "cover.jpg"))
-    ext = os.path.splitext(raw_name)[1].lower()
-    if not re.match(r"^\.[a-z0-9]{2,5}$", ext):
-        ext = ".mp4" if kind == "video" else ".jpg"
-
-    folder = "videos" if kind == "video" else "thumbnails"
-    object_key = f"{folder}/{uuid.uuid4().hex}{ext}"
-    upload_url = presign_r2_put(object_key, mime_type)
-    public_url = f"{cfg['public_base']}/{object_key}"
-
-    return {
-        "mode": "presigned",
-        "uploadUrl": upload_url,
-        "objectKey": object_key,
-        "publicUrl": public_url,
-        "contentType": mime_type,
-    }
+    if is_postgres_mode():
+        return {"mode": "direct_blob", "maxUploadBytes": MAX_PG_BLOB_BYTES}
+    return {"mode": "local_blob"}
 
 
 @app.post("/api/upload-blob", status_code=201)
-async def upload_blob_local(
+async def upload_blob(
     request: Request,
     kind: str = Query(default="video"),
     x_admin_token: Optional[str] = Header(default=None),
     x_mime_type: Optional[str] = Header(default=None),
 ):
     require_admin(x_admin_token)
-    if is_postgres_mode():
-        raise HTTPException(status_code=400, detail="Use /api/admin/presign-upload in production mode.")
     if kind not in {"video", "thumbnail"}:
         raise HTTPException(status_code=400, detail="Invalid blob kind.")
 
@@ -709,6 +656,25 @@ async def upload_blob_local(
 
     mime_type = x_mime_type or ("video/mp4" if kind == "video" else "image/jpeg")
     temp_key = f"pending:{kind}:{uuid.uuid4().hex}"
+
+    if is_postgres_mode():
+        if len(raw) > MAX_PG_BLOB_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="File exceeds Vercel's 4 MB direct-to-PostgreSQL serverless upload limit.",
+            )
+        digest = hashlib.sha256(raw).hexdigest()
+        with pg_connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO site_assets (key, kind, mime_type, byte_size, object_key, public_url, sha256, data)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (temp_key, kind, mime_type, len(raw), "", "", digest, raw),
+            )
+            conn.commit()
+        return {"assetKey": temp_key, "byteSize": len(raw)}
+
     conn = sqlite_connect(readonly=False)
     try:
         cur = conn.execute(
@@ -749,17 +715,43 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
     now_iso = datetime.now(timezone.utc).isoformat()
 
     if is_postgres_mode():
-        video_key = str(payload.get("videoKey", "")).strip()
-        thumb_key = str(payload.get("thumbKey", "")).strip()
-        video_url = str(payload.get("videoUrl", "")).strip()
-        thumb_url = str(payload.get("thumbUrl", "")).strip()
+        video_asset_key = str(payload.get("videoAssetKey") or payload.get("videoKey") or "").strip()
+        thumb_asset_key = str(payload.get("thumbAssetKey") or payload.get("thumbKey") or "").strip()
+        ext_video_url = str(payload.get("videoUrl", "")).strip()
+        ext_thumb_url = str(payload.get("thumbUrl", "")).strip()
         video_size = int(payload.get("videoSize") or 0)
         thumb_size = int(payload.get("thumbSize") or 0)
 
-        if not video_key or not video_url or not thumb_key or not thumb_url:
-            raise HTTPException(status_code=400, detail="Missing R2 videoUrl/thumbUrl metadata.")
+        if not video_asset_key and not ext_video_url:
+            raise HTTPException(status_code=400, detail="Missing uploaded videoAssetKey or videoUrl.")
+
+        final_v_key = f"video:{reel_id}" if video_asset_key else ""
+        final_v_url = f"/media/video/{urllib.parse.quote(reel_id)}" if video_asset_key else ext_video_url
+        final_t_key = f"thumb:{reel_id}" if thumb_asset_key else ""
+        final_t_url = f"/media/thumb/{urllib.parse.quote(reel_id)}" if thumb_asset_key else ext_thumb_url
 
         with pg_connect() as conn:
+            if video_asset_key:
+                v_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (video_asset_key,)).fetchone()
+                if not v_row:
+                    raise HTTPException(status_code=400, detail="Uploaded video asset not found in database.")
+                video_size = int(v_row["byte_size"])
+                conn.execute(
+                    "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
+                    (final_v_key, final_v_url, video_asset_key),
+                )
+
+            if thumb_asset_key:
+                t_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (thumb_asset_key,)).fetchone()
+                if t_row:
+                    thumb_size = int(t_row["byte_size"])
+                    conn.execute(
+                        "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
+                        (final_t_key, final_t_url, thumb_asset_key),
+                    )
+                else:
+                    final_t_key, final_t_url = "", ""
+
             row = conn.execute(
                 """
                 INSERT INTO reels (
@@ -773,11 +765,11 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
                 (
                     reel_id, title, series, category, dur, res, tools, desc,
                     ref1_featured, now_iso,
-                    video_key, thumb_key, video_url, thumb_url, video_size, thumb_size,
+                    final_v_key, final_t_key, final_v_url, final_t_url, video_size, thumb_size,
                 ),
             ).fetchone()
             conn.commit()
-            return {"reel": serialize_reel(dict(row))}
+            return {"reel": serialize_reel(dict(row), pg_mode=True)}
 
     video_blob_id = int(payload.get("videoBlobId") or 0)
     thumb_blob_id = int(payload.get("thumbBlobId") or 0)
@@ -809,7 +801,7 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
             """,
             (reel_id,),
         ).fetchone()
-        return {"reel": serialize_reel(dict(row))}
+        return {"reel": serialize_reel(dict(row), pg_mode=False)}
     finally:
         conn.close()
 
@@ -837,23 +829,40 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
             res = str(payload.get("res", existing["res"])).strip() or existing["res"]
             ref1_featured = bool(payload.get("ref1Featured", existing["ref1_featured"]))
 
-            new_v_key = str(payload.get("videoKey") or "").strip()
-            new_v_url = str(payload.get("videoUrl") or "").strip()
-            new_v_size = int(payload.get("videoSize") or existing["video_size"] or 0)
-            new_t_key = str(payload.get("thumbKey") or "").strip()
-            new_t_url = str(payload.get("thumbUrl") or "").strip()
-            new_t_size = int(payload.get("thumbSize") or existing["thumb_size"] or 0)
+            new_v_asset = str(payload.get("videoAssetKey") or "").strip()
+            new_t_asset = str(payload.get("thumbAssetKey") or "").strip()
 
-            old_keys_to_delete = []
             final_v_key, final_v_url = existing["video_key"], existing["video_url"]
-            if new_v_key and new_v_url and new_v_key != existing["video_key"]:
-                old_keys_to_delete.append(existing["video_key"])
-                final_v_key, final_v_url = new_v_key, new_v_url
+            new_v_size = int(existing["video_size"] or 0)
+            if new_v_asset:
+                v_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (new_v_asset,)).fetchone()
+                if not v_row:
+                    raise HTTPException(status_code=400, detail="Replacement video asset not found.")
+                new_v_size = int(v_row["byte_size"])
+                final_v_key = f"video:{reel_id}"
+                final_v_url = f"/media/video/{urllib.parse.quote(reel_id)}"
+                if existing["video_key"]:
+                    conn.execute("DELETE FROM site_assets WHERE key = %s", (final_v_key,))
+                conn.execute(
+                    "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
+                    (final_v_key, final_v_url, new_v_asset),
+                )
 
             final_t_key, final_t_url = existing["thumb_key"], existing["thumb_url"]
-            if new_t_key and new_t_url and new_t_key != existing["thumb_key"]:
-                old_keys_to_delete.append(existing["thumb_key"])
-                final_t_key, final_t_url = new_t_key, new_t_url
+            new_t_size = int(existing["thumb_size"] or 0)
+            if new_t_asset:
+                t_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (new_t_asset,)).fetchone()
+                if not t_row:
+                    raise HTTPException(status_code=400, detail="Replacement thumbnail asset not found.")
+                new_t_size = int(t_row["byte_size"])
+                final_t_key = f"thumb:{reel_id}"
+                final_t_url = f"/media/thumb/{urllib.parse.quote(reel_id)}"
+                if existing["thumb_key"]:
+                    conn.execute("DELETE FROM site_assets WHERE key = %s", (final_t_key,))
+                conn.execute(
+                    "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
+                    (final_t_key, final_t_url, new_t_asset),
+                )
 
             row = conn.execute(
                 """
@@ -874,9 +883,7 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
                 ),
             ).fetchone()
             conn.commit()
-            for k in old_keys_to_delete:
-                delete_r2_object(k)
-            return {"reel": serialize_reel(dict(row))}
+            return {"reel": serialize_reel(dict(row), pg_mode=True)}
 
     conn = sqlite_connect(readonly=False)
     try:
@@ -932,7 +939,7 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
             """,
             (reel_id,),
         ).fetchone()
-        return {"reel": serialize_reel(dict(row))}
+        return {"reel": serialize_reel(dict(row), pg_mode=False)}
     finally:
         conn.close()
 
@@ -949,9 +956,10 @@ def delete_reel(reel_id: str, x_admin_token: Optional[str] = Header(default=None
             if not row:
                 raise HTTPException(status_code=404, detail="Reel not found.")
             conn.execute("DELETE FROM reels WHERE id = %s", (reel_id,))
+            keys_to_drop = [k for k in (row["video_key"], row["thumb_key"]) if k]
+            if keys_to_drop:
+                conn.execute("DELETE FROM site_assets WHERE key = ANY(%s)", (keys_to_drop,))
             conn.commit()
-            delete_r2_object(row["video_key"])
-            delete_r2_object(row["thumb_key"])
             return {"deleted": reel_id}
 
     conn = sqlite_connect(readonly=False)
@@ -972,8 +980,6 @@ def delete_reel(reel_id: str, x_admin_token: Optional[str] = Header(default=None
 
 # Root HTML & static assets (served via Vercel Edge CDN when framework=null,
 # and also handled directly if Vercel routes / or static paths to FastAPI)
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 
 
 def _serve_index_html():
