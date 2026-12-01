@@ -1,4 +1,6 @@
-# Local SQLite database & backups (NEVER commit 2.57 GB binary DB to GitHub)
+# =====================================
+# DATABASE & LOCAL BACKUPS
+# =====================================
 database/
 .backups/
 *.db
@@ -7,25 +9,80 @@ database/
 *.sqlite
 *.sqlite3
 
-# Archives & local media caches
+# =====================================
+# LARGE MEDIA FILES
+# =====================================
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.mpeg
+*.mpg
+*.m4v
+
+# =====================================
+# ARCHIVES
+# =====================================
 *.zip
-assets/
+*.rar
+*.7z
+*.tar
+*.gz
 
-# Environment variables & secrets
+# =====================================
+# ENVIRONMENT VARIABLES & SECRETS
+# =====================================
 .env
+.env.*
+!.env.example
 .env.local
-.env.*.local
+.env.production
+.env.development
 
-# Python & Node caches
+# =====================================
+# PYTHON CACHE & VIRTUAL ENVIRONMENTS
+# =====================================
 __pycache__/
 *.py[cod]
 *.pyo
 .venv/
 venv/
+env/
 .pytest_cache/
+.mypy_cache/
 
-# Vercel & OS artifacts
+# =====================================
+# NODE & PACKAGE CACHES
+# =====================================
+node_modules/
+.npm/
+.next/
+dist/
+build/
+
+# =====================================
+# VERCEL & DEPLOYMENT
+# =====================================
 .vercel/
+
+# =====================================
+# OPERATING SYSTEM FILES
+# =====================================
 .DS_Store
 Thumbs.db
-!.env.example
+desktop.ini
+
+# =====================================
+# EDITOR FILES
+# =====================================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# =====================================
+# LOGS
+# =====================================
+*.log
+logs/

@@ -8,22 +8,104 @@
   const DATA = window.PORTFOLIO_DATA;
   if (!DATA) return;
 
-  let reels = (DATA.videos || []).map((v) => ({
+  const baseSlots = (DATA.videos || []).map((v) => ({
     ...v,
-    videoUrl: `/media/video/${encodeURIComponent(v.id)}`,
-    thumbUrl: `/media/thumb/${encodeURIComponent(v.id)}`
+    videoUrl: v.videoUrl || "",
+    thumbUrl: v.thumbUrl || "",
+    isPlaceholder: !v.videoUrl
   }));
 
+  let reels = baseSlots.slice();
+  let extraReels = [];
+  let slotMap = new Map(baseSlots.map((s) => [s.id, s]));
   let videoMap = new Map(reels.map((v) => [v.id, v]));
   let currentFilter = "ALL";
+  let currentAdminSlotFilter = "ALL";
   let setVaultFilter = null;
   const ADMIN_TOKEN_KEY = "priyanshu_studio_token";
   const THEME_KEY = "priyanshu_theme";
+  const SLOT_TAG_RE = /\s*\[\[slot:([a-z0-9_-]+)\]\]\s*/i;
+
+  function parseSlotMeta(rawDesc) {
+    const text = String(rawDesc || "");
+    const match = text.match(SLOT_TAG_RE);
+    const slotId = match ? match[1] : "";
+    const cleanDesc = text.replace(SLOT_TAG_RE, " ").trim();
+    return { slotId, cleanDesc };
+  }
+
+  function encodeSlotMeta(cleanDesc, slotId) {
+    const clean = String(cleanDesc || "").replace(SLOT_TAG_RE, " ").trim();
+    return slotId ? (clean ? `${clean} [[slot:${slotId}]]` : `[[slot:${slotId}]]`) : clean;
+  }
+
+  function getSlotPlacements(slot) {
+    const places = [];
+    const featuredIdx = baseSlots.filter((s) => s.ref1Featured).findIndex((s) => s.id === slot.id);
+    if (featuredIdx !== -1) places.push(`Home 3D #${String(featuredIdx + 1).padStart(2, "0")}`);
+    const panelIdx = (DATA.ref2Panels || []).findIndex((p) => p.videoId === slot.id);
+    if (panelIdx !== -1) places.push(`Selected Works #0${panelIdx + 1}`);
+    const srv = (DATA.services || []).find((s) => s.videoId === slot.id);
+    if (srv) places.push(`Service: ${srv.label}`);
+    const colIdx = (DATA.collageIds || []).indexOf(slot.id);
+    if (colIdx !== -1) places.push(`Collage #0${colIdx + 1}`);
+    return places;
+  }
 
   function syncMaps() {
-    videoMap = new Map(reels.map((v) => [v.id, v]));
+    videoMap = new Map();
+    reels.forEach((v) => {
+      videoMap.set(v.id, v);
+      if (v.slotId) videoMap.set(v.slotId, v);
+    });
     const countEl = document.getElementById("hero-reel-count");
-    if (countEl) countEl.textContent = String(reels.length);
+    if (countEl) {
+      const uploadedCount = reels.filter((v) => Boolean(v.videoUrl)).length;
+      countEl.textContent = String(uploadedCount);
+    }
+  }
+
+  function mergeUploadedReels(uploadedList) {
+    const baseIdSet = new Set(baseSlots.map((s) => s.id));
+    slotMap = new Map(baseSlots.map((s) => [s.id, { ...s, slotId: s.id, isFilled: false, isPlaceholder: true }]));
+    const filledSlotReels = [];
+    const nextExtra = [];
+
+    (uploadedList || []).forEach((raw) => {
+      const { slotId: parsedSlot, cleanDesc } = parseSlotMeta(raw.desc);
+      const targetSlotId = raw.slotId || parsedSlot || (baseIdSet.has(raw.id) ? raw.id : "");
+      const cleanItem = {
+        ...raw,
+        desc: cleanDesc,
+        slotId: targetSlotId,
+        videoUrl: raw.videoUrl || "",
+        thumbUrl: raw.thumbUrl || "",
+        isUserAdded: true,
+        isFilled: Boolean(raw.videoUrl),
+        isPlaceholder: !raw.videoUrl
+      };
+
+      if (targetSlotId && slotMap.has(targetSlotId) && !slotMap.get(targetSlotId).isFilled && cleanItem.videoUrl) {
+        slotMap.set(targetSlotId, cleanItem);
+        filledSlotReels.push(cleanItem);
+      } else {
+        cleanItem.slotId = "";
+        nextExtra.push(cleanItem);
+      }
+    });
+
+    extraReels = nextExtra;
+    const unfilledSlots = Array.from(slotMap.values()).filter((s) => !s.isFilled);
+    reels = [...filledSlotReels, ...extraReels, ...unfilledSlots];
+    syncMaps();
+  }
+
+  function getFeaturedCarouselItems() {
+    const featuredBase = baseSlots
+      .filter((s) => s.ref1Featured)
+      .map((s) => slotMap.get(s.id) || s);
+    const featuredExtra = extraReels.filter((r) => r.ref1Featured && r.videoUrl);
+    return [...featuredBase, ...featuredExtra];
   }
 
   async function loadReelsFromDB() {
@@ -31,9 +113,9 @@
       const res = await fetch("/api/reels", { cache: "no-store" });
       if (!res.ok) return;
       const json = await res.json();
-      if (Array.isArray(json.reels) && json.reels.length > 0) {
-        reels = json.reels;
-        syncMaps();
+      if (Array.isArray(json.reels)) {
+        const uploadedOnly = json.reels.filter((r) => Boolean(r.isUserAdded) && Boolean(r.videoUrl));
+        mergeUploadedReels(uploadedOnly);
       }
     } catch (_) {}
   }
@@ -45,8 +127,7 @@
 
     window.PortfolioPlayer.init(reels);
 
-    const featured = reels.filter((v) => v.ref1Featured);
-    window.Carousel3D.init(featured, (id) => window.PortfolioPlayer.openById(id));
+    window.Carousel3D.init(getFeaturedCarouselItems(), (id) => window.PortfolioPlayer.openById(id));
 
     renderRef2Panels();
     renderServices();
@@ -63,8 +144,10 @@
   function refreshAllReelViews() {
     syncMaps();
     window.PortfolioPlayer.setPlaylist(reels);
-    const featured = reels.filter((v) => v.ref1Featured);
-    window.Carousel3D.updateItems(featured);
+    window.Carousel3D.updateItems(getFeaturedCarouselItems());
+    renderRef2Panels();
+    renderServices();
+    renderCollage();
     renderAllReelsPopup(currentFilter);
   }
 
@@ -106,33 +189,71 @@
   /* ------------------------------------------------------------------------
      2.2 LARGE STACKED STORYTELLING PANELS
      ------------------------------------------------------------------------ */
+  function resolveSectionReel(preferredId, category, usedIds) {
+    const slotMatch = slotMap.get(preferredId) || videoMap.get(preferredId);
+    if (slotMatch && slotMatch.videoUrl) {
+      if (usedIds) usedIds.add(slotMatch.id);
+      return slotMatch;
+    }
+    const extraPool = extraReels.filter((v) => v.videoUrl && (!usedIds || !usedIds.has(v.id)));
+    if (extraPool.length) {
+      const catMatch = category && extraPool.find((v) => v.category === category);
+      if (catMatch) {
+        if (usedIds) usedIds.add(catMatch.id);
+        return catMatch;
+      }
+    }
+    return slotMatch || null;
+  }
+
   function renderRef2Panels() {
     const stack = document.getElementById("ref2-panels-stack");
     if (!stack) return;
     stack.innerHTML = "";
+    const usedIds = new Set();
 
-    DATA.ref2Panels.forEach((panel) => {
-      const vidObj = videoMap.get(panel.videoId);
+    DATA.ref2Panels.forEach((panel, idx) => {
+      const vidObj = resolveSectionReel(panel.videoId, panel.category, usedIds);
       if (!vidObj) return;
 
+      const hasVideo = Boolean(vidObj.videoUrl);
+      const hasThumb = Boolean(vidObj.thumbUrl);
+
       const article = document.createElement("article");
-      article.className = "ref2-panel-card";
+      article.className = "ref2-panel-card" + (hasVideo ? "" : " is-placeholder");
       article.setAttribute("tabindex", "0");
       article.setAttribute("role", "button");
-      article.setAttribute("aria-label", `Play ${vidObj.title}`);
-      article.setAttribute("data-cursor", "PLAY");
+      article.setAttribute("aria-label", hasVideo ? `Play ${vidObj.title}` : `${panel.eyebrow} — Empty video slot`);
+      article.setAttribute("data-cursor", hasVideo ? "PLAY" : "SLOT");
 
-      const img = document.createElement("img");
-      img.src = vidObj.thumbUrl;
-      img.alt = vidObj.title;
-      img.loading = "lazy";
+      if (hasThumb) {
+        const img = document.createElement("img");
+        img.src = vidObj.thumbUrl;
+        img.alt = vidObj.title;
+        img.loading = "lazy";
+        img.addEventListener("error", () => {
+          img.hidden = true;
+          article.classList.add("is-placeholder");
+        });
+        article.appendChild(img);
+      }
 
-      const video = document.createElement("video");
-      video.muted = true;
-      video.loop = true;
-      video.playsInline = true;
-      video.preload = "none";
-      video.poster = vidObj.thumbUrl;
+      if (hasVideo) {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.loop = true;
+        video.playsInline = true;
+        video.preload = "none";
+        if (hasThumb) video.poster = vidObj.thumbUrl;
+        article.appendChild(video);
+        window.PortfolioPlayer.attachLazyInlineVideo(article, video, vidObj.videoUrl, true);
+      } else {
+        const placeholderMark = document.createElement("div");
+        placeholderMark.className = "panel-placeholder-mark";
+        placeholderMark.setAttribute("aria-hidden", "true");
+        placeholderMark.innerHTML = `<span>PROJECT SLOT 0${idx + 1}</span>`;
+        article.appendChild(placeholderMark);
+      }
 
       const scrim = document.createElement("div");
       scrim.className = "ref2-panel-scrim";
@@ -142,19 +263,18 @@
       inner.innerHTML = `
         <div class="ref2-panel-top">
           <span class="ref2-panel-eyebrow">${panel.eyebrow}</span>
-          <span class="ref2-panel-date">${panel.dateMeta}</span>
+          <span class="ref2-panel-date">${hasVideo ? vidObj.dur : panel.dateMeta}</span>
         </div>
         <div class="ref2-panel-bottom">
           <h3 class="ref2-panel-statement">${panel.statement}</h3>
           <div class="ref2-panel-foot">
             <span class="ref2-panel-tag">${panel.tag}</span>
-            <span class="ref2-panel-watch">${vidObj.title} &rarr;</span>
+            <span class="ref2-panel-watch">${hasVideo ? `${vidObj.title} &rarr;` : `${vidObj.title} · Ready for video &rarr;`}</span>
           </div>
         </div>
       `;
 
-      article.append(img, video, scrim, inner);
-      window.PortfolioPlayer.attachLazyInlineVideo(article, video, vidObj.videoUrl, true);
+      article.append(scrim, inner);
 
       article.addEventListener("click", () => window.PortfolioPlayer.openById(vidObj.id));
       article.addEventListener("keydown", (e) => {
@@ -171,6 +291,8 @@
   /* ------------------------------------------------------------------------
      2.3 INTERACTIVE SERVICES + LIVE VIDEO PREVIEW WINDOW
      ------------------------------------------------------------------------ */
+  let servicesBound = false;
+
   function renderServices() {
     const listEl = document.getElementById("services-list");
     const previewFrame = document.getElementById("service-preview-frame");
@@ -182,27 +304,61 @@
 
     let activeServiceIdx = 0;
 
+    function resolveServiceVid(srv) {
+      return resolveSectionReel(srv.videoId, srv.category, null);
+    }
+
+    function applyServiceMedia(srv, autoPlay) {
+      const vidObj = resolveServiceVid(srv);
+      if (!vidObj) return;
+
+      const hasVideo = Boolean(vidObj.videoUrl);
+      const hasThumb = Boolean(vidObj.thumbUrl);
+
+      titleEl.textContent = vidObj.title;
+      captionEl.textContent = srv.caption;
+      previewFrame.setAttribute("data-cursor", hasVideo ? "PLAY" : "SLOT");
+
+      previewFrame.classList.remove("is-playing");
+      previewFrame.classList.toggle("is-placeholder", !hasVideo);
+
+      if (hasThumb) {
+        posterEl.src = vidObj.thumbUrl;
+        posterEl.alt = vidObj.title;
+        posterEl.hidden = false;
+      } else {
+        posterEl.removeAttribute("src");
+        posterEl.alt = "";
+        posterEl.hidden = true;
+      }
+
+      if (hasVideo) {
+        videoEl.hidden = false;
+        if (autoPlay) {
+          videoEl.pause();
+          videoEl.src = vidObj.videoUrl;
+          previewFrame.classList.add("is-playing");
+          videoEl.play().catch(() => {});
+        }
+      } else {
+        videoEl.pause();
+        videoEl.removeAttribute("src");
+        videoEl.load();
+        videoEl.hidden = true;
+      }
+    }
+
     function activateService(idx) {
       activeServiceIdx = idx;
       const srv = DATA.services[idx];
-      const vidObj = videoMap.get(srv.videoId);
-      if (!vidObj) return;
+      if (!srv) return;
 
       listEl.querySelectorAll(".service-item-btn").forEach((btn, i) => {
         btn.classList.toggle("is-active", i === idx);
         btn.setAttribute("aria-selected", i === idx ? "true" : "false");
       });
 
-      posterEl.src = vidObj.thumbUrl;
-      posterEl.alt = vidObj.title;
-      titleEl.textContent = vidObj.title;
-      captionEl.textContent = srv.caption;
-
-      previewFrame.classList.remove("is-playing");
-      videoEl.pause();
-      videoEl.src = vidObj.videoUrl;
-      previewFrame.classList.add("is-playing");
-      videoEl.play().catch(() => {});
+      applyServiceMedia(srv, true);
     }
 
     listEl.innerHTML = "";
@@ -219,26 +375,41 @@
       listEl.appendChild(btn);
     });
 
-    previewFrame.addEventListener("click", () => {
-      const srv = DATA.services[activeServiceIdx];
-      if (srv) window.PortfolioPlayer.openById(srv.videoId);
+    previewFrame.dataset.activeServiceIdx = "0";
+    if (!servicesBound) {
+      previewFrame.addEventListener("click", () => {
+        const idx = Number(previewFrame.dataset.activeServiceIdx || 0);
+        const srv = DATA.services[idx];
+        const vidObj = srv ? resolveServiceVid(srv) : null;
+        if (vidObj) window.PortfolioPlayer.openById(vidObj.id);
+      });
+
+      previewFrame.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          const idx = Number(previewFrame.dataset.activeServiceIdx || 0);
+          const srv = DATA.services[idx];
+          const vidObj = srv ? resolveServiceVid(srv) : null;
+          if (vidObj) window.PortfolioPlayer.openById(vidObj.id);
+        }
+      });
+      servicesBound = true;
+    }
+
+    const originalActivate = activateService;
+    listEl.querySelectorAll(".service-item-btn").forEach((btn, idx) => {
+      btn.onmouseenter = () => {
+        previewFrame.dataset.activeServiceIdx = String(idx);
+        originalActivate(idx);
+      };
+      btn.onclick = () => {
+        previewFrame.dataset.activeServiceIdx = String(idx);
+        originalActivate(idx);
+      };
     });
 
-    previewFrame.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        const srv = DATA.services[activeServiceIdx];
-        if (srv) window.PortfolioPlayer.openById(srv.videoId);
-      }
-    });
-
-    const firstSrv = DATA.services[0];
-    const firstVid = videoMap.get(firstSrv.videoId);
-    if (firstVid) {
-      posterEl.src = firstVid.thumbUrl;
-      posterEl.alt = firstVid.title;
-      titleEl.textContent = firstVid.title;
-      captionEl.textContent = firstSrv.caption;
+    if (DATA.services[0]) {
+      applyServiceMedia(DATA.services[0], false);
     }
   }
 
@@ -249,45 +420,60 @@
     const grid = document.getElementById("editorial-collage");
     if (!grid) return;
     grid.innerHTML = "";
+    const usedIds = new Set();
 
     DATA.collageIds.forEach((id, idx) => {
-      const vidObj = videoMap.get(id);
+      const baseItem = videoMap.get(id);
+      const vidObj = resolveSectionReel(id, baseItem && baseItem.category, usedIds);
       if (!vidObj) return;
 
+      const hasVideo = Boolean(vidObj.videoUrl);
+      const hasThumb = Boolean(vidObj.thumbUrl);
+
       const tile = document.createElement("div");
-      tile.className = "collage-tile";
+      tile.className = "collage-tile" + (hasVideo ? "" : " is-placeholder");
       tile.setAttribute("tabindex", "0");
       tile.setAttribute("role", "button");
-      tile.setAttribute("aria-label", `Play ${vidObj.title}`);
-      tile.setAttribute("data-cursor", "PLAY");
+      tile.setAttribute("aria-label", hasVideo ? `Play ${vidObj.title}` : `${vidObj.title} — Empty reel slot`);
+      tile.setAttribute("data-cursor", hasVideo ? "PLAY" : "SLOT");
 
-      const img = document.createElement("img");
-      img.src = vidObj.thumbUrl;
-      img.alt = vidObj.title;
-      img.loading = "lazy";
+      if (hasThumb) {
+        const img = document.createElement("img");
+        img.src = vidObj.thumbUrl;
+        img.alt = vidObj.title;
+        img.loading = "lazy";
+        img.addEventListener("error", () => {
+          img.hidden = true;
+          tile.classList.add("is-placeholder");
+        });
+        tile.appendChild(img);
+      }
 
-      const video = document.createElement("video");
-      video.muted = true;
-      video.loop = true;
-      video.playsInline = true;
-      video.preload = "none";
-      video.poster = vidObj.thumbUrl;
+      if (hasVideo) {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.loop = true;
+        video.playsInline = true;
+        video.preload = "none";
+        if (hasThumb) video.poster = vidObj.thumbUrl;
+        tile.appendChild(video);
+        window.PortfolioPlayer.attachLazyInlineVideo(tile, video, vidObj.videoUrl, true);
+      }
 
       const cover = document.createElement("div");
       cover.className = "collage-cover";
       cover.innerHTML = `
         <div class="cover-top">
           <span class="cover-cat">0${idx + 1} &middot; ${vidObj.category}</span>
-          <span class="cover-dur">${vidObj.dur}</span>
+          <span class="cover-dur">${hasVideo ? vidObj.dur : `SLOT 0${idx + 1}`}</span>
         </div>
         <div class="cover-bottom">
           <strong class="cover-title">${vidObj.title}</strong>
-          <span class="cover-sub">${vidObj.series} &middot; ${vidObj.tools}</span>
+          <span class="cover-sub">${hasVideo ? `${vidObj.series} &middot; ${vidObj.tools}` : `${vidObj.tools} &middot; Ready for video`}</span>
         </div>
       `;
 
-      tile.append(img, video, cover);
-      window.PortfolioPlayer.attachLazyInlineVideo(tile, video, vidObj.videoUrl, true);
+      tile.appendChild(cover);
 
       tile.addEventListener("click", () => window.PortfolioPlayer.openById(vidObj.id));
       tile.addEventListener("keydown", (e) => {
@@ -319,54 +505,67 @@
 
       gridEl.innerHTML = "";
       list.forEach((vidObj, idx) => {
+        const hasVideo = Boolean(vidObj.videoUrl);
+        const hasThumb = Boolean(vidObj.thumbUrl);
+
         const card = document.createElement("article");
-        card.className = "vault-card";
+        card.className = "vault-card" + (hasVideo ? "" : " is-placeholder");
         card.setAttribute("tabindex", "0");
         card.setAttribute("role", "button");
-        card.setAttribute("aria-label", `Play ${vidObj.title}`);
-        card.setAttribute("data-cursor", "PLAY");
+        card.setAttribute("aria-label", hasVideo ? `Play ${vidObj.title}` : `${vidObj.title} — Empty reel slot`);
+        card.setAttribute("data-cursor", hasVideo ? "PLAY" : "SLOT");
 
         const thumbBox = document.createElement("div");
         thumbBox.className = "vault-thumb-box";
 
-        const img = document.createElement("img");
-        img.src = vidObj.thumbUrl;
-        img.alt = vidObj.title;
-        img.loading = "lazy";
+        if (hasThumb) {
+          const img = document.createElement("img");
+          img.src = vidObj.thumbUrl;
+          img.alt = vidObj.title;
+          img.loading = "lazy";
+          img.addEventListener("error", () => {
+            img.hidden = true;
+            card.classList.add("is-placeholder");
+          });
+          thumbBox.appendChild(img);
+        }
 
-        const video = document.createElement("video");
-        video.muted = true;
-        video.loop = true;
-        video.playsInline = true;
-        video.preload = "none";
-        video.poster = vidObj.thumbUrl;
+        if (hasVideo) {
+          const video = document.createElement("video");
+          video.muted = true;
+          video.loop = true;
+          video.playsInline = true;
+          video.preload = "none";
+          if (hasThumb) video.poster = vidObj.thumbUrl;
+          thumbBox.appendChild(video);
+          window.PortfolioPlayer.attachLazyInlineVideo(card, video, vidObj.videoUrl, false);
+        }
 
         const coverOverlay = document.createElement("div");
         coverOverlay.className = "vault-cover-overlay";
         coverOverlay.innerHTML = `
           <div class="vault-cover-top">
             <span class="vault-cat-chip">${vidObj.category}</span>
-            <span class="vault-dur-badge">${vidObj.dur}</span>
+            <span class="vault-dur-badge">${hasVideo ? vidObj.dur : "EMPTY SLOT"}</span>
           </div>
-          <div class="vault-cover-play" aria-hidden="true">&#9654;</div>
+          <div class="vault-cover-play" aria-hidden="true">${hasVideo ? "&#9654;" : "+"}</div>
           <div class="vault-cover-foot">
             <span class="vault-cover-idx">#${String(idx + 1).padStart(2, "0")}</span>
             <span class="vault-cover-res">${vidObj.res.split(" · ")[0]}</span>
           </div>
         `;
 
-        thumbBox.append(img, video, coverOverlay);
+        thumbBox.appendChild(coverOverlay);
 
         const body = document.createElement("div");
         body.className = "vault-card-body";
         body.innerHTML = `
           <span class="vault-card-series">${vidObj.series}</span>
           <h4 class="vault-card-title">${vidObj.title}</h4>
-          <span class="vault-card-meta">${vidObj.tools}</span>
+          <span class="vault-card-meta">${hasVideo ? vidObj.tools : `${vidObj.tools} &middot; Upload ready`}</span>
         `;
 
         card.append(thumbBox, body);
-        window.PortfolioPlayer.attachLazyInlineVideo(card, video, vidObj.videoUrl, false);
 
         card.addEventListener("click", () => window.PortfolioPlayer.openById(vidObj.id));
         card.addEventListener("keydown", (e) => {
@@ -486,7 +685,9 @@
     const newReelBtn = document.getElementById("admin-new-reel-btn");
     const reelForm = document.getElementById("admin-reel-form");
     const editIdInput = document.getElementById("admin-edit-reel-id");
+    const slotIdInput = document.getElementById("admin-slot-id");
     const formHeading = document.getElementById("admin-form-heading");
+    const formSub = document.getElementById("admin-form-sub");
     const videoReqHint = document.getElementById("video-req-hint");
     const cancelReelBtn = document.getElementById("cancel-add-reel-btn");
     const statusEl = document.getElementById("add-reel-status");
@@ -621,20 +822,44 @@
       showAuthGate();
     });
 
-    // New Reel vs Edit Reel Form
-    function openCreateReelForm() {
+    // New Extra Reel vs Fill Dummy Slot vs Edit Reel Form
+    function openCreateExtraReelForm() {
       editIdInput.value = "";
+      if (slotIdInput) slotIdInput.value = "";
       reelForm.reset();
+      document.getElementById("new-reel-title").placeholder = "e.g. Nike Concept Commercial";
       document.getElementById("new-reel-tools").value = "Premiere Pro · After Effects";
       document.getElementById("new-reel-featured").checked = true;
-      formHeading.textContent = "UPLOAD NEW REEL";
+      formHeading.textContent = "ADD EXTRA REEL";
+      if (formSub) formSub.textContent = "Extra reel appears in All Reels and on Home 3D Carousel if checked below.";
       videoReqHint.textContent = "*";
       statusEl.textContent = "";
       reelForm.hidden = false;
+      reelForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function openFillSlotForm(slot, slotNum, placements) {
+      editIdInput.value = "";
+      if (slotIdInput) slotIdInput.value = slot.id;
+      reelForm.reset();
+      document.getElementById("new-reel-title").placeholder = `e.g. ${slot.title}`;
+      document.getElementById("new-reel-series").value = slot.series || "";
+      document.getElementById("new-reel-category").value = slot.category || "Reels & Shorts";
+      document.getElementById("new-reel-tools").value = slot.tools || "Premiere Pro · After Effects";
+      document.getElementById("new-reel-featured").checked = Boolean(slot.ref1Featured);
+      formHeading.textContent = `FILL DUMMY SLOT ${String(slotNum).padStart(2, "0")}`;
+      if (formSub) {
+        formSub.textContent = `Places video directly into: ${placements.join(" · ") || "Portfolio Showcase"}`;
+      }
+      videoReqHint.textContent = "*";
+      statusEl.textContent = "";
+      reelForm.hidden = false;
+      reelForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 
     function openEditReelForm(vidObj) {
       editIdInput.value = vidObj.id;
+      if (slotIdInput) slotIdInput.value = vidObj.slotId || "";
       reelForm.reset();
       document.getElementById("new-reel-title").value = vidObj.title;
       document.getElementById("new-reel-series").value = vidObj.series;
@@ -642,7 +867,14 @@
       document.getElementById("new-reel-tools").value = vidObj.tools;
       document.getElementById("new-reel-desc").value = vidObj.desc;
       document.getElementById("new-reel-featured").checked = Boolean(vidObj.ref1Featured);
-      formHeading.textContent = `EDIT REEL: ${vidObj.title}`;
+      formHeading.textContent = vidObj.slotId
+        ? `EDIT SLOT REEL: ${vidObj.title}`
+        : `EDIT EXTRA REEL: ${vidObj.title}`;
+      if (formSub) {
+        formSub.textContent = vidObj.slotId
+          ? "Update title, category, or upload a replacement video/cover for this slot."
+          : "Update metadata or replace video/cover for this extra reel.";
+      }
       videoReqHint.textContent = "(OPTIONAL — LEAVE BLANK TO KEEP CURRENT)";
       statusEl.textContent = "";
       reelForm.hidden = false;
@@ -650,13 +882,17 @@
     }
 
     newReelBtn.addEventListener("click", () => {
-      if (reelForm.hidden || editIdInput.value) openCreateReelForm();
-      else reelForm.hidden = true;
+      if (reelForm.hidden || editIdInput.value || (slotIdInput && slotIdInput.value)) {
+        openCreateExtraReelForm();
+      } else {
+        reelForm.hidden = true;
+      }
     });
 
     cancelReelBtn.addEventListener("click", () => {
       reelForm.hidden = true;
       editIdInput.value = "";
+      if (slotIdInput) slotIdInput.value = "";
       reelForm.reset();
       statusEl.textContent = "";
     });
@@ -722,6 +958,7 @@
       }
 
       const editId = editIdInput.value.trim();
+      const targetSlotId = slotIdInput ? slotIdInput.value.trim() : "";
       const videoFile = document.getElementById("new-reel-video").files[0];
       const thumbFile = document.getElementById("new-reel-thumb").files[0];
       const title = document.getElementById("new-reel-title").value.trim();
@@ -801,6 +1038,11 @@
           } : {})
         };
 
+        const encodedDesc = encodeSlotMeta(
+          desc || `${title} — edited by Priyanshu Nishad.`,
+          targetSlotId
+        );
+
         if (editId) {
           const updRes = await fetch(`/api/reels/${encodeURIComponent(editId)}`, {
             method: "PUT",
@@ -813,7 +1055,7 @@
               series,
               category,
               tools,
-              desc,
+              desc: encodedDesc,
               ref1Featured: featured,
               ...(dur ? { dur } : {}),
               ...(resDim ? { res: resDim } : {}),
@@ -823,10 +1065,12 @@
           const updJson = await updRes.json();
           if (!updRes.ok) throw new Error(updJson.detail || updJson.error || "Failed to update reel");
           const { reel } = updJson;
+          reel.isUserAdded = true;
           const bust = `?v=${Date.now()}`;
           if (reel.videoUrl && !reel.videoUrl.includes("?")) reel.videoUrl += bust;
           if (reel.thumbUrl && !reel.thumbUrl.includes("?")) reel.thumbUrl += bust;
-          reels = reels.map((r) => (r.id === editId ? reel : r));
+          const nextUploaded = reels.filter((r) => Boolean(r.isUserAdded) && Boolean(r.videoUrl)).map((r) => (r.id === editId ? reel : r));
+          mergeUploadedReels(nextUploaded);
         } else {
           const createRes = await fetch("/api/reels", {
             method: "POST",
@@ -841,7 +1085,7 @@
               dur: dur || "00:30",
               res: resDim || "1080×1920",
               tools,
-              desc: desc || `${title} — edited by Priyanshu Nishad.`,
+              desc: encodedDesc,
               ref1Featured: featured,
               ...mediaFields
             })
@@ -849,15 +1093,16 @@
           const createJson = await createRes.json();
           if (!createRes.ok) throw new Error(createJson.detail || createJson.error || "Failed to create reel");
           const { reel } = createJson;
-          reels.unshift(reel);
+          reel.isUserAdded = true;
+          const nextUploaded = [reel, ...reels.filter((r) => Boolean(r.isUserAdded) && Boolean(r.videoUrl))];
+          mergeUploadedReels(nextUploaded);
         }
 
         refreshAllReelViews();
         renderAdminReelsList();
-        renderRef2Panels();
-        renderCollage();
         reelForm.hidden = true;
         editIdInput.value = "";
+        if (slotIdInput) slotIdInput.value = "";
         reelForm.reset();
         statusEl.textContent = "";
       } catch (err) {
@@ -867,21 +1112,139 @@
       }
     });
 
+    async function deleteAdminReelById(reelId) {
+      const tok = getToken();
+      if (!tok) return;
+      const res = await fetch(`/api/reels/${encodeURIComponent(reelId)}`, {
+        method: "DELETE",
+        headers: { "X-Admin-Token": tok }
+      });
+      if (!res.ok) return;
+      const remainingUploaded = reels.filter((item) => Boolean(item.isUserAdded) && Boolean(item.videoUrl) && item.id !== reelId);
+      mergeUploadedReels(remainingUploaded);
+      refreshAllReelViews();
+      renderAdminReelsList();
+    }
+
     function renderAdminReelsList() {
       if (!adminReelsList) return;
+      const filledCount = baseSlots.filter((s) => Boolean(slotMap.get(s.id) && slotMap.get(s.id).isFilled)).length;
       if (adminReelsLabel) {
-        adminReelsLabel.textContent = `${reels.length} total reels stored in database/portfolio.db`;
+        adminReelsLabel.textContent = `${filledCount} / ${baseSlots.length} dummy slots filled · ${extraReels.length} extra reel${extraReels.length === 1 ? "" : "s"}`;
       }
       adminReelsList.innerHTML = "";
 
-      reels.forEach((r) => {
+      // Filter toolbar for dummy slots
+      const filterBar = document.createElement("div");
+      filterBar.className = "admin-slot-filters";
+      [
+        { key: "ALL", label: `ALL DUMMY SLOTS (${baseSlots.length})` },
+        { key: "EMPTY", label: `EMPTY (${baseSlots.length - filledCount})` },
+        { key: "FILLED", label: `FILLED (${filledCount})` }
+      ].forEach((tab) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "vault-filter-btn" + (currentAdminSlotFilter === tab.key ? " is-active" : "");
+        btn.textContent = tab.label;
+        btn.addEventListener("click", () => {
+          currentAdminSlotFilter = tab.key;
+          renderAdminReelsList();
+        });
+        filterBar.appendChild(btn);
+      });
+      adminReelsList.appendChild(filterBar);
+
+      // Section 1: Dummy Website Slots (fill empty places)
+      const slotsHead = document.createElement("div");
+      slotsHead.className = "admin-section-head";
+      slotsHead.innerHTML = `<strong>WEBSITE DUMMY PLACEHOLDER SLOTS</strong><span>Upload into any empty slot below — it updates that spot on the site immediately</span>`;
+      adminReelsList.appendChild(slotsHead);
+
+      const visibleSlots = baseSlots
+        .map((baseSlot, idx) => ({ baseSlot, idx, current: slotMap.get(baseSlot.id) || baseSlot }))
+        .filter(({ current }) => {
+          if (currentAdminSlotFilter === "EMPTY") return !current.isFilled;
+          if (currentAdminSlotFilter === "FILLED") return Boolean(current.isFilled);
+          return true;
+        });
+
+      if (!visibleSlots.length) {
+        const emptyMsg = document.createElement("p");
+        emptyMsg.className = "settings-auth-hint";
+        emptyMsg.textContent = currentAdminSlotFilter === "FILLED"
+          ? "No dummy slots filled yet. Switch to EMPTY or ALL DUMMY SLOTS to upload into any spot."
+          : "All dummy website slots are currently filled!";
+        adminReelsList.appendChild(emptyMsg);
+      }
+
+      visibleSlots.forEach(({ baseSlot, idx, current }) => {
+        const slotNum = idx + 1;
+        const placements = getSlotPlacements(baseSlot);
+        const isFilled = Boolean(current.isFilled);
+
         const row = document.createElement("div");
-        row.className = "admin-reel-row";
+        row.className = "admin-reel-row" + (isFilled ? " is-filled-slot" : " is-empty-slot");
+        const thumbMarkup = isFilled && current.thumbUrl
+          ? `<img src="${current.thumbUrl}" alt="${current.title}" class="admin-reel-thumb" loading="lazy" />`
+          : `<div class="admin-reel-thumb is-placeholder" aria-hidden="true"><span class="admin-slot-num">${String(slotNum).padStart(2, "0")}</span></div>`;
+
         row.innerHTML = `
-          <img src="${r.thumbUrl}" alt="${r.title}" class="admin-reel-thumb" loading="lazy" />
+          ${thumbMarkup}
           <div class="admin-reel-info">
+            <div class="admin-slot-meta-row">
+              <span class="admin-slot-badge ${isFilled ? "is-filled" : "is-empty"}">${isFilled ? "FILLED" : "EMPTY SLOT"}</span>
+              <span class="admin-slot-places">${placements.join(" · ") || "All Reels"}</span>
+            </div>
+            <strong>${isFilled ? current.title : baseSlot.title}</strong>
+            <span>${isFilled ? `${current.series} · ${current.category} · ${current.dur}` : `Default: ${baseSlot.category} · ${baseSlot.tools}`}</span>
+          </div>
+          <div class="admin-reel-actions">
+            ${isFilled
+              ? `<button type="button" class="admin-edit-btn">EDIT / REPLACE</button><button type="button" class="vault-delete-btn">CLEAR SLOT</button>`
+              : `<button type="button" class="add-reel-trigger-btn admin-fill-btn">+ UPLOAD TO SLOT</button>`
+            }
+          </div>
+        `;
+
+        if (isFilled) {
+          row.querySelector(".admin-edit-btn").addEventListener("click", () => openEditReelForm(current));
+          row.querySelector(".vault-delete-btn").addEventListener("click", () => deleteAdminReelById(current.id));
+        } else {
+          row.querySelector(".admin-fill-btn").addEventListener("click", () => openFillSlotForm(baseSlot, slotNum, placements));
+        }
+
+        adminReelsList.appendChild(row);
+      });
+
+      // Section 2: Extra Reels (beyond dummy slots)
+      const extraHead = document.createElement("div");
+      extraHead.className = "admin-section-head";
+      extraHead.innerHTML = `<strong>EXTRA REELS (${extraReels.length})</strong><span>Additional reels added beyond the dummy slots — reflected in All Reels &amp; Home 3D</span>`;
+      adminReelsList.appendChild(extraHead);
+
+      if (!extraReels.length) {
+        const extraHint = document.createElement("p");
+        extraHint.className = "settings-auth-hint";
+        extraHint.textContent = "No extra reels uploaded yet. Use + ADD EXTRA REEL above to add more videos anytime.";
+        adminReelsList.appendChild(extraHint);
+        return;
+      }
+
+      extraReels.forEach((r) => {
+        const row = document.createElement("div");
+        row.className = "admin-reel-row is-filled-slot";
+        const thumbMarkup = r.thumbUrl
+          ? `<img src="${r.thumbUrl}" alt="${r.title}" class="admin-reel-thumb" loading="lazy" />`
+          : `<div class="admin-reel-thumb is-placeholder" aria-hidden="true"></div>`;
+        row.innerHTML = `
+          ${thumbMarkup}
+          <div class="admin-reel-info">
+            <div class="admin-slot-meta-row">
+              <span class="admin-slot-badge is-extra">EXTRA REEL</span>
+              <span class="admin-slot-places">${r.ref1Featured ? "Home 3D + All Reels" : "All Reels"}</span>
+            </div>
             <strong>${r.title}</strong>
-            <span>${r.series} &middot; ${r.category} &middot; ${r.dur}${r.ref1Featured ? " &middot; Featured on Home 3D" : ""}</span>
+            <span>${r.series} &middot; ${r.category} &middot; ${r.dur}</span>
           </div>
           <div class="admin-reel-actions">
             <button type="button" class="admin-edit-btn">EDIT</button>
@@ -890,19 +1253,7 @@
         `;
 
         row.querySelector(".admin-edit-btn").addEventListener("click", () => openEditReelForm(r));
-        row.querySelector(".vault-delete-btn").addEventListener("click", async () => {
-          const tok = getToken();
-          if (!tok) return;
-          const res = await fetch(`/api/reels/${encodeURIComponent(r.id)}`, {
-            method: "DELETE",
-            headers: { "X-Admin-Token": tok }
-          });
-          if (!res.ok) return;
-          reels = reels.filter((item) => item.id !== r.id);
-          refreshAllReelViews();
-          renderAdminReelsList();
-        });
-
+        row.querySelector(".vault-delete-btn").addEventListener("click", () => deleteAdminReelById(r.id));
         adminReelsList.appendChild(row);
       });
     }

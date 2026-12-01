@@ -39,56 +39,62 @@ window.Carousel3D = (function () {
     cards = [];
 
     items.forEach((item, index) => {
-      const thumbSrc = item.thumbUrl || `/media/thumb/${encodeURIComponent(item.id)}`;
-      const videoSrc = item.videoUrl || `/media/video/${encodeURIComponent(item.id)}`;
+      const thumbSrc = item.thumbUrl || "";
+      const videoSrc = item.videoUrl || "";
 
       const card = document.createElement("div");
-      card.className = "reel-card-3d";
+      card.className = "reel-card-3d" + (videoSrc ? "" : " is-placeholder");
       card.setAttribute("role", "listitem");
       card.setAttribute("tabindex", "0");
-      card.setAttribute("aria-label", `Play ${item.title} (${item.dur})`);
-      card.setAttribute("data-cursor", "PLAY");
+      card.setAttribute("aria-label", videoSrc ? `Play ${item.title} (${item.dur})` : `${item.title} — Empty reel slot`);
+      card.setAttribute("data-cursor", videoSrc ? "PLAY" : "SLOT");
 
-      const img = document.createElement("img");
-      img.src = thumbSrc;
-      img.alt = item.title;
-      img.loading = index < 12 ? "eager" : "lazy";
+      const placeholder = document.createElement("div");
+      placeholder.className = "reel-card-placeholder";
+      placeholder.innerHTML = `
+        <span class="placeholder-slot-num">${String(index + 1).padStart(2, "0")}</span>
+        <span class="placeholder-frame-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <rect x="2" y="2" width="32" height="32" stroke="currentColor" stroke-width="1.2" />
+            <polygon points="14,11 25,18 14,25" stroke="currentColor" stroke-width="1.3" fill="none" />
+          </svg>
+        </span>
+      `;
+      card.appendChild(placeholder);
 
-      const vid = document.createElement("video");
-      vid.muted = true;
-      vid.defaultMuted = true;
-      vid.loop = true;
-      vid.playsInline = true;
-      vid.autoplay = true;
-      vid.preload = "auto";
-      vid.poster = thumbSrc;
-      vid.src = videoSrc;
-      vid.dataset.playing = "0";
-
-      vid.addEventListener("playing", () => {
-        vid.dataset.playing = "1";
-        card.classList.add("is-playing");
-      });
+      if (thumbSrc) {
+        const img = document.createElement("img");
+        img.src = thumbSrc;
+        img.alt = item.title;
+        img.loading = index < 12 ? "eager" : "lazy";
+        img.addEventListener("error", () => {
+          img.hidden = true;
+          card.classList.add("is-placeholder");
+        });
+        card.appendChild(img);
+      }
 
       const mini = document.createElement("div");
       mini.className = "reel-card-mini";
-      mini.innerHTML = `<span>${item.category}</span><span>${item.dur}</span>`;
+      mini.innerHTML = `<span>${item.category}</span><span>${videoSrc ? item.dur : `SLOT ${String(index + 1).padStart(2, "0")}`}</span>`;
 
       const pill = document.createElement("div");
       pill.className = "reel-card-pill";
       pill.innerHTML = `
         <span class="reel-card-pill-cat">${item.category}</span>
         <span class="reel-card-pill-title">${item.title}</span>
-        <span class="reel-card-pill-meta">${item.dur} &middot; ${item.tools}</span>
+        <span class="reel-card-pill-meta">${videoSrc ? `${item.dur} &middot; ${item.tools}` : "Ready for upload"}</span>
       `;
 
-      card.append(img, vid, mini, pill);
-      card._vid = vid;
+      card.append(mini, pill);
+      card._vid = null;
+      card._videoSrc = videoSrc;
+      card._thumbSrc = thumbSrc;
 
       card.addEventListener("mouseenter", () => {
         if (morph < 0.65) return;
         card.classList.add("is-hovering");
-        ensureVideoPlaying(card, vid);
+        ensureVideoPlaying(card);
       });
 
       card.addEventListener("mouseleave", () => {
@@ -109,10 +115,6 @@ window.Carousel3D = (function () {
 
       stage.appendChild(card);
       cards.push(card);
-
-      if (!reducedMotion) {
-        ensureVideoPlaying(card, vid);
-      }
     });
   }
 
@@ -131,7 +133,31 @@ window.Carousel3D = (function () {
     buildCards(featuredVideos);
   }
 
-  function ensureVideoPlaying(card, vid) {
+  function ensureVideoPlaying(card) {
+    if (!card._videoSrc || morph < 0.65 || document.body.classList.contains("is-loading")) return;
+    if (!card._vid) {
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.defaultMuted = true;
+      vid.loop = true;
+      vid.playsInline = true;
+      vid.autoplay = true;
+      vid.preload = "auto";
+      if (card._thumbSrc) vid.poster = card._thumbSrc;
+      vid.src = card._videoSrc;
+      vid.dataset.playing = "0";
+      vid.addEventListener("playing", () => {
+        vid.dataset.playing = "1";
+        card.classList.add("is-playing");
+      });
+      vid.addEventListener("error", () => {
+        card.classList.remove("is-playing");
+        card.classList.add("is-placeholder");
+      });
+      card.insertBefore(vid, card.querySelector(".reel-card-mini"));
+      card._vid = vid;
+    }
+    const vid = card._vid;
     card.classList.add("is-playing");
     if (vid.paused) {
       const p = vid.play();
@@ -142,7 +168,9 @@ window.Carousel3D = (function () {
     }
   }
 
-  function pauseCardVideo(card, vid) {
+  function pauseCardVideo(card) {
+    const vid = card._vid;
+    if (!vid) return;
     if (!vid.paused) vid.pause();
     vid.dataset.playing = "0";
     card.classList.remove("is-playing");
@@ -279,11 +307,11 @@ window.Carousel3D = (function () {
       card.style.zIndex = String(Math.round(1000 + z));
       card.style.pointerEvents = morph > 0.55 && cardOpacity > 0.18 && scrollExit < 0.55 ? "auto" : "none";
 
-      if (shouldSyncPlayback && card._vid && !reducedMotion) {
-        if (scrollExit < 0.75 && dealT > 0.05) {
-          ensureVideoPlaying(card, card._vid);
+      if (shouldSyncPlayback && card._videoSrc && !reducedMotion) {
+        if (scrollExit < 0.75 && dealT > 0.05 && morph >= 0.65 && !document.body.classList.contains("is-loading")) {
+          ensureVideoPlaying(card);
         } else {
-          pauseCardVideo(card, card._vid);
+          pauseCardVideo(card);
         }
       }
     }

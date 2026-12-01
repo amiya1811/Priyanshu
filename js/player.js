@@ -10,6 +10,9 @@ window.PortfolioPlayer = (function () {
   const prevBtn = document.getElementById("modal-prev-btn");
   const nextBtn = document.getElementById("modal-next-btn");
   const videoEl = document.getElementById("modal-video");
+  const placeholderStage = document.getElementById("modal-placeholder");
+  const placeholderTitle = document.getElementById("modal-placeholder-title");
+  const controlsBar = document.getElementById("modal-controls");
   const playBtn = document.getElementById("player-play-btn");
   const seekBar = document.getElementById("player-seek");
   const timeLabel = document.getElementById("player-time");
@@ -145,6 +148,7 @@ window.PortfolioPlayer = (function () {
   }
 
   function togglePlay() {
+    if (!videoEl.getAttribute("src")) return;
     if (videoEl.paused) {
       videoEl.play().catch(() => {});
     } else {
@@ -156,8 +160,8 @@ window.PortfolioPlayer = (function () {
     if (!playlist.length) return;
     currentIndex = (idx + playlist.length) % playlist.length;
     const item = playlist[currentIndex];
-    const thumbSrc = item.thumbUrl || `/media/thumb/${encodeURIComponent(item.id)}`;
-    const videoSrc = item.videoUrl || `/media/video/${encodeURIComponent(item.id)}`;
+    const thumbSrc = item.thumbUrl || "";
+    const videoSrc = item.videoUrl || "";
 
     seriesEl.textContent = `${item.series} · ${item.category}`;
     titleEl.textContent = item.title;
@@ -168,7 +172,25 @@ window.PortfolioPlayer = (function () {
 
     seekBar.value = "0";
     timeLabel.textContent = `00:00 / ${item.dur}`;
-    videoEl.poster = thumbSrc;
+
+    if (!videoSrc) {
+      videoEl.pause();
+      videoEl.removeAttribute("src");
+      videoEl.removeAttribute("poster");
+      videoEl.load();
+      videoEl.hidden = true;
+      if (controlsBar) controlsBar.hidden = true;
+      if (placeholderTitle) placeholderTitle.textContent = item.title;
+      if (placeholderStage) placeholderStage.hidden = false;
+      return;
+    }
+
+    if (placeholderStage) placeholderStage.hidden = true;
+    videoEl.hidden = false;
+    if (controlsBar) controlsBar.hidden = false;
+
+    if (thumbSrc) videoEl.poster = thumbSrc;
+    else videoEl.removeAttribute("poster");
     videoEl.src = videoSrc;
     videoEl.muted = false;
     muteBtn.textContent = "SOUND";
@@ -284,6 +306,7 @@ window.PortfolioPlayer = (function () {
   }
 
   function attachLazyInlineVideo(containerEl, videoEl, videoUrl, autoPlayInView = false) {
+    if (!videoUrl || !videoEl) return;
     let loaded = false;
 
     const ensureAndPlay = () => {

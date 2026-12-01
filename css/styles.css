@@ -744,6 +744,7 @@ body.cursor-active #cursor-label {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
   color: rgba(255, 255, 255, 0.92);
   font-size: 0.6rem;
   letter-spacing: 0.06em;
@@ -3182,6 +3183,204 @@ html[data-theme="dark"] .theme-toggle-btn .icon-sun {
   .footer-cols {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+/* ==========================================================================
+   CLEAN EMPTY-SLOT VIDEO PLACEHOLDER STYLING (Theme-Matched, Zero Color Shifts)
+   ========================================================================== */
+
+.reel-card-placeholder {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background:
+    radial-gradient(circle at 30% 22%, rgba(255, 255, 255, 0.09), transparent 56%),
+    linear-gradient(155deg, #2b2b29 0%, #1c1c1b 54%, #131312 100%);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 238, 0.08);
+  color: rgba(244, 244, 238, 0.34);
+  pointer-events: none;
+}
+
+.reel-card-3d.is-placeholder .reel-card-placeholder {
+  display: flex;
+}
+
+.placeholder-slot-num {
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  letter-spacing: 0.14em;
+  color: rgba(244, 244, 238, 0.42);
+}
+
+.placeholder-frame-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(244, 244, 238, 0.32);
+  transition: transform 0.3s ease, color 0.3s ease;
+}
+
+.reel-card-3d.is-hovering .placeholder-frame-mark {
+  transform: scale(1.08);
+  color: rgba(244, 244, 238, 0.56);
+}
+
+.ref2-panel-card.is-placeholder,
+.service-preview-frame.is-placeholder,
+.collage-tile.is-placeholder,
+.vault-card.is-placeholder .vault-thumb-box {
+  background:
+    radial-gradient(circle at 24% 20%, rgba(255, 255, 255, 0.065), transparent 55%),
+    linear-gradient(145deg, #272725 0%, #191918 58%, #121211 100%);
+}
+
+.panel-placeholder-mark {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.panel-placeholder-mark span {
+  font-family: var(--font-display);
+  font-size: clamp(1.1rem, 2.2vw, 1.8rem);
+  letter-spacing: 0.18em;
+  color: rgba(244, 244, 238, 0.14);
+  border: 1px solid rgba(244, 244, 238, 0.1);
+  padding: 10px 22px;
+}
+
+.admin-reel-thumb.is-placeholder {
+  background: linear-gradient(145deg, #2a2a28 0%, #171716 100%);
+  border: 1px solid rgba(236, 236, 230, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.admin-slot-num {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  letter-spacing: 0.08em;
+  color: rgba(236, 236, 230, 0.45);
+}
+
+.admin-slot-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.admin-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(236, 236, 230, 0.12);
+}
+
+.admin-section-head strong {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  letter-spacing: 0.06em;
+  color: var(--light-ink);
+}
+
+.admin-section-head span {
+  font-size: 0.66rem;
+  color: var(--light-muted);
+}
+
+.admin-slot-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.admin-slot-badge {
+  font-size: 0.54rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  padding: 2px 7px;
+  border: 1px solid rgba(236, 236, 230, 0.24);
+  color: var(--light-muted);
+  text-transform: uppercase;
+}
+
+.admin-slot-badge.is-filled {
+  border-color: rgba(110, 231, 183, 0.45);
+  background: rgba(110, 231, 183, 0.12);
+  color: #6ee7b7;
+}
+
+.admin-slot-badge.is-extra {
+  border-color: rgba(240, 240, 234, 0.42);
+  background: rgba(240, 240, 234, 0.1);
+  color: #f0f0ea;
+}
+
+.admin-slot-places {
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  color: var(--light-muted);
+}
+
+.admin-fill-btn {
+  padding: 5px 10px;
+  font-size: 0.68rem;
+}
+
+.modal-placeholder-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  padding: 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--light-ink);
+}
+
+.modal-placeholder-stage[hidden] {
+  display: none !important;
+}
+
+.modal-placeholder-kicker {
+  font-size: 0.64rem;
+  letter-spacing: 0.2em;
+  color: var(--light-muted);
+}
+
+.modal-placeholder-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.3rem, 2.4vw, 2rem);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.modal-placeholder-note {
+  margin: 4px 0 0;
+  max-width: 420px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--light-muted);
 }
 
 /* ==========================================================================

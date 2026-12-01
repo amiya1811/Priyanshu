@@ -113,7 +113,7 @@
             </p>
             <div class="ref1-stats">
               <div class="ref1-stat">
-                <strong id="hero-reel-count">33</strong>
+                <strong id="hero-reel-count">0</strong>
                 <span>EDITED REELS</span>
               </div>
               <div class="ref1-stat">
@@ -243,9 +243,9 @@
             </div>
 
             <div class="services-preview-col">
-              <div class="service-preview-frame" id="service-preview-frame" data-cursor="PLAY" role="button" tabindex="0" aria-label="Play featured service reel">
-                <img id="service-preview-poster" src="" alt="" class="service-preview-poster" />
-                <video id="service-preview-video" class="service-preview-video" muted loop playsinline preload="none"></video>
+              <div class="service-preview-frame is-placeholder" id="service-preview-frame" data-cursor="PLAY" role="button" tabindex="0" aria-label="Play featured service reel">
+                <img id="service-preview-poster" alt="" class="service-preview-poster" hidden />
+                <video id="service-preview-video" class="service-preview-video" muted loop playsinline preload="none" hidden></video>
                 <div class="service-play-glyph" aria-hidden="true">
                   <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
                     <rect x="2" y="2" width="44" height="44" stroke="rgba(255,255,255,0.85)" stroke-width="1.5" />
@@ -520,18 +520,19 @@
           <button type="button" class="settings-tab-btn" data-settings-tab="security" role="tab" aria-selected="false">RESET PASSWORD</button>
         </div>
 
-        <!-- TAB 1: REELS MANAGER (Add / Edit / Delete) -->
+        <!-- TAB 1: REELS MANAGER (Fill Dummy Slots + Add Extra Reels) -->
         <div id="settings-tab-reels" class="settings-pane">
           <div class="settings-pane-bar">
-            <span id="admin-reels-count-label">Manage all reels in SQLite database</span>
-            <button type="button" id="admin-new-reel-btn" class="add-reel-trigger-btn">+ UPLOAD NEW REEL</button>
+            <span id="admin-reels-count-label">0 / 15 dummy slots filled &middot; 0 extra reels</span>
+            <button type="button" id="admin-new-reel-btn" class="add-reel-trigger-btn">+ ADD EXTRA REEL</button>
           </div>
 
           <form id="admin-reel-form" class="add-reel-drawer" hidden>
             <input type="hidden" id="admin-edit-reel-id" value="" />
+            <input type="hidden" id="admin-slot-id" value="" />
             <div class="admin-form-banner">
-              <strong id="admin-form-heading">UPLOAD NEW REEL</strong>
-              <span id="admin-form-sub">Video is stored directly inside database/portfolio.db</span>
+              <strong id="admin-form-heading">ADD EXTRA REEL</strong>
+              <span id="admin-form-sub">Uploaded video reflects immediately across the website</span>
             </div>
             <div class="add-reel-grid">
               <div class="add-field">
@@ -644,6 +645,11 @@
         <button type="button" id="modal-prev-btn" class="modal-nav-arrow modal-nav-prev" aria-label="Previous video">&#8592;</button>
 
         <div class="modal-player-box">
+          <div id="modal-placeholder" class="modal-placeholder-stage" hidden>
+            <span class="modal-placeholder-kicker">VIDEO PLACEHOLDER SLOT</span>
+            <strong id="modal-placeholder-title" class="modal-placeholder-title"></strong>
+            <p class="modal-placeholder-note">No video uploaded to this slot yet. Use Settings &rarr; Upload New Reel to assign a video anytime.</p>
+          </div>
           <video id="modal-video" playsinline preload="metadata"></video>
           <div class="modal-custom-controls" id="modal-controls">
             <button type="button" id="player-play-btn" class="player-btn" aria-label="Play or Pause">&#9654;</button>
