@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Priyanshu Nishad — Video Editor &amp; Motion Graphics Designer</title>
+  <meta name="description" content="Cinematic video editing, motion graphics, and commercial reel portfolio of Priyanshu Nishad (Bengaluru, Karnataka)." />
+
+  <!-- Editorial & Display Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="is-loading">
+
+  <!-- Custom Floating Cursor (Desktop pointer only) -->
+  <div id="cursor-dot" aria-hidden="true"></div>
+  <div id="cursor-ring" aria-hidden="true">
+    <span id="cursor-label"></span>
+  </div>
+
+  <!-- Unified Editorial Sticky Top Navigation -->
+  <header id="ref2-nav" class="ref2-nav" aria-label="Primary Navigation">
+    <div class="ref2-nav-inner">
+      <a href="#hero-transition-stage" class="ref2-brand" data-scroll-to="top">PRIYANSHU</a>
+      <nav class="ref2-links" aria-label="Main Links">
+        <a href="#about" data-scroll-to="#about">HOME</a>
+        <a href="#projects" data-scroll-to="#projects">PROJECTS</a>
+        <a href="#service" data-scroll-to="#service">SERVICE</a>
+        <button type="button" id="nav-all-reels-btn" class="ref2-nav-btn">ALL REELS</button>
+      </nav>
+      <div class="ref2-nav-actions">
+        <a href="#contact" class="ref2-book magnetic" data-scroll-to="#contact">CONTACT</a>
+        <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle menu">
+          <span></span><span></span>
+        </button>
+      </div>
+    </div>
+    <!-- Mobile Slide-Down Drawer -->
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <a href="#about" data-scroll-to="#about">HOME</a>
+      <a href="#projects" data-scroll-to="#projects">PROJECTS</a>
+      <a href="#service" data-scroll-to="#service">SERVICE</a>
+      <button type="button" id="mobile-all-reels-btn">ALL REELS</button>
+      <button type="button" id="mobile-resume-btn">RESUME</button>
+      <a href="#contact" data-scroll-to="#contact">CONTACT</a>
+    </div>
+  </header>
+
+  <main id="smooth-wrapper">
+
+    <!-- ===================================================================
+         STAGE 1 & TRANSITION: REFERENCE 1 SKY HERO & MORPH TO REFERENCE 2
+         =================================================================== -->
+    <section id="hero-transition-stage" class="hero-transition-stage" aria-label="Cinematic Reel Showcase">
+      <div class="hero-pin-frame">
+
+        <!-- White Preloader Backdrop (behind 3D circle during loading, dissolves into sky at 100%) -->
+        <div id="preloader-bg" class="preloader-bg" aria-hidden="true"></div>
+        <div id="preloader-ui" class="preloader-ui" aria-live="polite">
+          <div class="preloader-top">
+            <span class="ref1-display-brand">PRIYANSHU</span>
+          </div>
+          <div class="preloader-bottom">
+            <button type="button" id="skip-loader-btn" class="loader-arrow-btn" aria-label="Skip intro animation">
+              <span>&#8599;</span>
+            </button>
+            <div class="loader-counter-wrap">
+              <span class="loader-micro">LOADING REELS</span>
+              <div class="loader-percent" aria-label="Loading progress">
+                <div class="odo-digits" id="odo-digits">
+                  <div class="odo-col"><div class="odo-strip" id="odo-h"><span>0</span><span>1</span></div></div>
+                  <div class="odo-col"><div class="odo-strip" id="odo-t"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></div></div>
+                  <div class="odo-col"><div class="odo-strip" id="odo-o"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></div></div>
+                </div>
+                <span class="loader-pct-sign">%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3D Curved Perspective Carousel -->
+        <div class="carousel-3d-viewport" id="carousel-3d-viewport" data-cursor="DRAG">
+          <div class="carousel-3d-stage" id="carousel-3d-stage" role="list" aria-label="Featured 3D Video Reel Ring">
+            <!-- Populated dynamically by carousel3d.js -->
+          </div>
+        </div>
+
+        <!-- REFERENCE 1 LAYER -->
+        <div id="ref1-layer" class="ref1-layer">
+          <div class="ref1-sky-viewport" id="ref1-sky-viewport">
+            <img src="/media/asset/hero-sky.jpg" alt="" class="ref1-sky-img" id="ref1-sky-img" />
+            <div class="ref1-sky-vignette"></div>
+            <canvas id="sky-particles" class="sky-particles" aria-hidden="true"></canvas>
+
+            <div class="ref1-mobile-controls" id="ref1-mobile-controls">
+              <button type="button" id="carousel-prev-btn" class="carousel-nav-btn" aria-label="Previous reel">&#8592;</button>
+              <span class="carousel-hint">Tap card to play &middot; Drag to orbit</span>
+              <button type="button" id="carousel-next-btn" class="carousel-nav-btn" aria-label="Next reel">&#8594;</button>
+            </div>
+          </div>
+
+          <div class="ref1-bottom-bar" id="ref1-bottom-bar">
+            <p class="ref1-lead-copy">
+              I craft reels for
+              <button type="button" class="ref1-inline-link" data-filter-popup="Reels &amp; Shorts">creators</button>,
+              campaigns for
+              <button type="button" class="ref1-inline-link accent-hover" data-filter-popup="Promotional Ads">brands</button>,
+              and visual stories in
+              <button type="button" class="ref1-inline-link" data-filter-popup="Motion Graphics">motion</button>.
+            </p>
+            <div class="ref1-stats">
+              <div class="ref1-stat">
+                <strong id="hero-reel-count">33</strong>
+                <span>EDITED REELS</span>
+              </div>
+              <div class="ref1-stat">
+                <strong>7</strong>
+                <span>CLIENT SERIES</span>
+              </div>
+              <button type="button" id="hero-open-all-reels" class="ref1-all-reels-pill magnetic" data-cursor="VIEW">
+                ALL REELS &rarr;
+              </button>
+            </div>
+          </div>
+
+          <div class="ref1-scroll-cue" aria-hidden="true">
+            <span>SCROLL TO ENTER EDITORIAL</span>
+            <div class="scroll-line"></div>
+          </div>
+        </div>
+
+        <!-- REFERENCE 2 MORPH CURTAIN -->
+        <div id="ref2-reveal-curtain" class="ref2-reveal-curtain">
+          <div class="ref2-hero-stage">
+            <div class="watermark-track" id="hero-watermark" aria-hidden="true">
+              <span>PRIYANSHU NISHAD &nbsp; PRIYANSHU NISHAD &nbsp;</span>
+            </div>
+            <div class="ref2-portrait-wrap" id="ref2-portrait-wrap">
+              <img
+                src="/media/asset/priyanshu-portrait.png"
+                alt="Priyanshu Nishad — Video Editor and Motion Graphics Designer"
+                class="ref2-portrait-img"
+                id="ref2-portrait-img"
+              />
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         REFERENCE 2 CONTINUATION: EDITORIAL PORTFOLIO EXPERIENCE
+         =================================================================== -->
+    <div id="ref2-experience" class="ref2-experience">
+
+      <!-- 2.1 ABOUT / BIO SPLIT SECTION -->
+      <section id="about" class="sec-about">
+        <div class="container">
+          <ul class="about-hashtags" aria-label="Disciplines">
+            <li>#VIDEO EDITOR</li>
+            <li>#MOTION GRAPHICS</li>
+            <li>#COLORIST</li>
+            <li>#CONTENT CREATOR</li>
+          </ul>
+
+          <div class="about-grid">
+            <div class="about-headline-col">
+              <h1 class="display-condensed stagger-lines" id="about-headline">
+                STORYTELLING IS AT THE HEART OF MY WORK. I THRIVE IN DYNAMIC VISUAL ENVIRONMENTS.
+              </h1>
+            </div>
+            <div class="about-copy-col">
+              <p class="body-editorial">
+                CREATIVE AND DETAIL-ORIENTED VIDEO EDITOR WITH A PASSION FOR VISUAL STORYTELLING AND A STRONG UNDERSTANDING OF EDITING, MOTION GRAPHICS, AND CONTENT CREATION. SKILLED IN CRAFTING ENGAGING PROMOTIONAL ADS, SOCIAL MEDIA CONTENT, AND CINEMATIC VIDEOS THAT BRING BRANDS TO LIFE.
+              </p>
+              <div class="about-cta-row">
+                <button type="button" id="open-resume-btn" class="btn-solid magnetic">ABOUT ME</button>
+                <a href="#projects" class="btn-outline magnetic" data-scroll-to="#projects">
+                  <span>MY WORK</span>
+                  <span aria-hidden="true">&rsaquo;</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2.2 VISUAL STORYTELLING INTRO + LARGE STACKED VIDEO PANELS -->
+      <section id="projects" class="sec-projects">
+        <div class="watermark-band" aria-hidden="true">
+          <div class="watermark-scroller" data-watermark-speed="-1">
+            <span>SELECTED WORKS &nbsp; SELECTED WORKS &nbsp; SELECTED WORKS &nbsp;</span>
+          </div>
+        </div>
+
+        <div class="container">
+          <div class="projects-intro-grid">
+            <h2 class="display-condensed-md stagger-lines">
+              ARMED WITH PREMIERE PRO, AFTER EFFECTS, AND DAVINCI RESOLVE, PRIYANSHU TURNS RAW FOOTAGE INTO HIGH-RETENTION STORIES.
+            </h2>
+            <ul class="discipline-stack">
+              <li>CINEMATIC EDITING</li>
+              <li>MOTION GRAPHICS</li>
+              <li>COLOR GRADING</li>
+              <li>SOUND DESIGN</li>
+            </ul>
+          </div>
+
+          <div class="ref2-panels-stack" id="ref2-panels-stack">
+            <!-- Populated by main.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- 2.3 SERVICES SECTION -->
+      <section id="service" class="sec-services">
+        <div class="watermark-band" aria-hidden="true">
+          <div class="watermark-scroller" data-watermark-speed="1">
+            <span>CREATIVE SERVICES &nbsp; CREATIVE SERVICES &nbsp; CREATIVE SERVICES &nbsp;</span>
+          </div>
+        </div>
+
+        <div class="container">
+          <div class="services-intro-grid">
+            <h2 class="display-condensed-md stagger-lines">
+              AS A VIDEO EDITOR, I HAVE A DEEP PASSION FOR CRAFTING VISUALLY APPEALING AND HIGH-RETENTION EDITS THAT CONNECT BRANDS WITH AUDIENCES.
+            </h2>
+            <ul class="discipline-stack">
+              <li>PREMIERE PRO</li>
+              <li>AFTER EFFECTS</li>
+              <li>DAVINCI RESOLVE</li>
+              <li>SOUND DESIGN</li>
+            </ul>
+          </div>
+
+          <div class="services-interactive-grid">
+            <div class="services-list" id="services-list" role="tablist" aria-label="Editing Services">
+              <!-- Populated by main.js -->
+            </div>
+
+            <div class="services-preview-col">
+              <div class="service-preview-frame" id="service-preview-frame" data-cursor="PLAY" role="button" tabindex="0" aria-label="Play featured service reel">
+                <img id="service-preview-poster" src="" alt="" class="service-preview-poster" />
+                <video id="service-preview-video" class="service-preview-video" muted loop playsinline preload="none"></video>
+                <div class="service-play-glyph" aria-hidden="true">
+                  <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
+                    <rect x="2" y="2" width="44" height="44" stroke="rgba(255,255,255,0.85)" stroke-width="1.5" />
+                    <polygon points="19,15 34,24 19,33" stroke="rgba(255,255,255,0.95)" stroke-width="1.6" fill="none" />
+                  </svg>
+                </div>
+                <div class="service-preview-meta">
+                  <span id="service-preview-title"></span>
+                  <small id="service-preview-caption"></small>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2.4 CREATIVE PROJECT COLLAGE -->
+      <section id="archive" class="sec-collage">
+        <div class="watermark-band" aria-hidden="true">
+          <div class="watermark-scroller" data-watermark-speed="-1">
+            <span>FRAME BY FRAME &nbsp; FRAME BY FRAME &nbsp; FRAME BY FRAME &nbsp;</span>
+          </div>
+        </div>
+
+        <div class="container">
+          <div class="collage-intro-grid">
+            <h2 class="display-condensed-md stagger-lines">
+              CUTS! EXPLORE A MIX OF PROMOTIONAL REELS, MOTION EXPLAINERS, AND CINEMATIC EDITS
+            </h2>
+            <div class="collage-side-actions">
+              <span class="collage-side-label">FUN &amp; CLIENT EDITS</span>
+              <button type="button" id="collage-open-all-reels" class="btn-outline magnetic">
+                <span>ALL REELS</span>
+                <span aria-hidden="true">&rsaquo;</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="editorial-collage" id="editorial-collage">
+            <!-- Populated dynamically with editorial cover pages + inline video -->
+          </div>
+        </div>
+      </section>
+
+      <!-- 2.5 DARK CONTACT SECTION -->
+      <section id="contact" class="sec-contact">
+        <div class="container">
+          <div class="contact-grid">
+            <div class="contact-form-col">
+              <h2 class="display-condensed-light">LET'S CREATE SOMETHING GREAT TOGETHER</h2>
+              <p class="contact-copy">
+                Available for Video Editor, Motion Graphics, and Content Creation collaborations in Bengaluru and remote. Send your project inquiry directly below.
+              </p>
+
+              <form id="contact-form" class="contact-form" novalidate>
+                <div class="form-row">
+                  <label for="contact-email" class="sr-only">Your Email</label>
+                  <input type="email" id="contact-email" name="email" placeholder="Your Email" required />
+                </div>
+                <div class="form-row form-row-message">
+                  <label for="contact-message" class="sr-only">Your Message</label>
+                  <textarea id="contact-message" name="message" rows="5" placeholder="Your Message *" required></textarea>
+                  <button type="submit" id="contact-submit-btn" class="contact-submit-btn magnetic">
+                    <span>CONTACT ME</span>
+                    <span aria-hidden="true">&rsaquo;</span>
+                  </button>
+                </div>
+                <p id="contact-feedback" class="contact-feedback" role="status" aria-live="polite"></p>
+              </form>
+            </div>
+
+            <aside class="contact-studio-card" aria-label="Direct Contact Details">
+              <div class="studio-card-head">
+                <span>STUDIO &amp; DIRECT CHANNELS</span>
+                <span class="studio-status"><i aria-hidden="true"></i> OPEN TO WORK</span>
+              </div>
+
+              <div class="studio-rows">
+                <div class="studio-row">
+                  <span class="studio-key">EMAIL</span>
+                  <div class="studio-val-wrap">
+                    <a href="mailto:priyanshusahani050@gmail.com" class="studio-val">priyanshusahani050@gmail.com</a>
+                    <button type="button" id="copy-email-btn" class="studio-copy-btn">COPY</button>
+                  </div>
+                </div>
+                <div class="studio-row">
+                  <span class="studio-key">PHONE</span>
+                  <a href="tel:+919113846754" class="studio-val">+91 9113846754</a>
+                </div>
+                <div class="studio-row">
+                  <span class="studio-key">LOCATION</span>
+                  <span class="studio-val">Bengaluru, Karnataka &middot; India</span>
+                </div>
+                <div class="studio-row">
+                  <span class="studio-key">LINKEDIN</span>
+                  <a href="https://www.linkedin.com/in/priyanshu-nishad-00837628" target="_blank" rel="noopener noreferrer" class="studio-val">linkedin.com/in/priyanshu-nishad-00837628 &nearr;</a>
+                </div>
+                <div class="studio-row">
+                  <span class="studio-key">EDUCATION</span>
+                  <span class="studio-val">BBA (Marketing) &middot; IFIM College (2023&ndash;2026)</span>
+                </div>
+              </div>
+
+              <div class="studio-card-foot">
+                <span>PREMIERE PRO &middot; AFTER EFFECTS &middot; DAVINCI RESOLVE</span>
+                <span>IST +05:30</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2.6 STONE EDITORIAL FOOTER (With Subtle Secret Settings Trigger) -->
+      <footer class="sec-footer">
+        <div class="container">
+          <div class="footer-cols">
+            <div class="footer-col">
+              <h4>Links</h4>
+              <ul>
+                <li><a href="#hero-transition-stage" data-scroll-to="top">3D Reel Stage</a></li>
+                <li><a href="#about" data-scroll-to="#about">About</a></li>
+                <li><a href="#projects" data-scroll-to="#projects">Projects</a></li>
+                <li><a href="#service" data-scroll-to="#service">Services</a></li>
+                <li><a href="#contact" data-scroll-to="#contact">Contact</a></li>
+              </ul>
+            </div>
+            <div class="footer-col">
+              <h4>Resume</h4>
+              <ul>
+                <li><button type="button" id="footer-open-resume" class="footer-btn-link">Full Resume &amp; Skills</button></li>
+                <li><span>BBA (Marketing), 2023&ndash;2026</span></li>
+                <li><span>IFIM College, Bengaluru</span></li>
+                <li><span>Bengaluru, Karnataka</span></li>
+              </ul>
+            </div>
+            <div class="footer-col">
+              <h4>Connect</h4>
+              <ul>
+                <li><a href="https://www.linkedin.com/in/priyanshu-nishad-00837628" target="_blank" rel="noopener noreferrer">LinkedIn</a></li>
+                <li><a href="https://drive.google.com/drive/folders/1RvZhTptLp5kNBj_HFOH7VVUSFSjIVi00" target="_blank" rel="noopener noreferrer">Google Drive Folder</a></li>
+                <li><a href="mailto:priyanshusahani050@gmail.com">priyanshusahani050@gmail.com</a></li>
+                <li><a href="tel:+919113846754">+91 9113846754</a></li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="footer-bottom">
+            <span>Priyanshu Nishad &mdash; Video Editor &amp; Motion Designer</span>
+            <div class="footer-right-meta">
+              <span>Bengaluru, Karnataka</span>
+              <button type="button" id="open-settings-btn" class="footer-settings-link" aria-label="Studio Settings">Settings</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+    </div>
+  </main>
+
+  <!-- ===================================================================
+       SMALL FLOATING THEME TOGGLE (Bottom-Left, Default Light Mode)
+       =================================================================== -->
+  <div class="theme-widget" id="theme-widget">
+    <button type="button" id="theme-toggle" class="theme-toggle-btn" aria-pressed="false" aria-label="Switch to dark mode" title="Toggle Light / Dark Mode">
+      <!-- Moon shown in light mode (click for dark) -->
+      <svg class="icon-moon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+      </svg>
+      <!-- Sun shown in dark mode (click for light) -->
+      <svg class="icon-sun" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"></circle>
+        <line x1="12" y1="2" x2="12" y2="4"></line>
+        <line x1="12" y1="20" x2="12" y2="22"></line>
+        <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line>
+        <line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line>
+        <line x1="2" y1="12" x2="4" y2="12"></line>
+        <line x1="20" y1="12" x2="22" y2="12"></line>
+        <line x1="6.34" y1="17.66" x2="4.93" y2="19.07"></line>
+        <line x1="19.07" y1="4.93" x2="17.66" y2="6.34"></line>
+      </svg>
+    </button>
+  </div>
+
+  <!-- ===================================================================
+       TINY FLOATING BACKGROUND MUSIC SYMBOL (Muted initially, 18% volume)
+       =================================================================== -->
+  <div class="bg-music-widget" id="bg-music-widget">
+    <audio id="bg-music-audio" src="/media/asset/bg-music.mp3" loop muted preload="metadata"></audio>
+    <button type="button" id="bg-music-toggle" class="bg-music-toggle" aria-pressed="false" aria-label="Toggle background music" title="Background music (Muted)">
+      <svg class="icon-sound-off" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <line x1="22" y1="9" x2="16" y2="15"></line>
+        <line x1="16" y1="9" x2="22" y2="15"></line>
+      </svg>
+      <svg class="icon-sound-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>
+    </button>
+  </div>
+
+  <!-- ===================================================================
+       PUBLIC READ-ONLY ALL REELS POP-UP MODAL
+       =================================================================== -->
+  <div id="all-reels-modal" class="all-reels-modal" role="dialog" aria-modal="true" aria-labelledby="all-reels-title" hidden>
+    <div class="all-reels-backdrop" id="all-reels-backdrop"></div>
+    <div class="all-reels-dialog">
+      <div class="all-reels-head">
+        <div>
+          <span class="all-reels-kicker">CURATED VIDEO LIBRARY</span>
+          <h2 id="all-reels-title" class="display-condensed-light">ALL REELS</h2>
+        </div>
+        <button type="button" id="all-reels-close-btn" class="modal-close-btn magnetic" aria-label="Close All Reels popup">
+          <span>ESC</span> &times;
+        </button>
+      </div>
+
+      <div class="all-reels-filters" id="vault-filters" role="tablist" aria-label="Filter reels by category">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div class="all-reels-scroll" data-lenis-prevent>
+        <div class="vault-grid" id="vault-grid">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================
+       SECRET STUDIO SETTINGS MODAL (Email + PIN/Password Auth -> Upload/Edit/Delete + Reset Password + Inbox)
+       =================================================================== -->
+  <div id="settings-modal" class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
+    <div class="settings-backdrop" id="settings-backdrop"></div>
+    <div class="settings-dialog" data-lenis-prevent>
+      <div class="settings-head">
+        <div>
+          <span class="all-reels-kicker">PRIVATE STUDIO CONSOLE</span>
+          <h2 id="settings-modal-title" class="display-condensed-light">SETTINGS</h2>
+        </div>
+        <div class="settings-head-actions">
+          <button type="button" id="settings-logout-btn" class="vault-filter-btn" hidden>LOCK &amp; LOGOUT</button>
+          <button type="button" id="settings-close-btn" class="modal-close-btn" aria-label="Close Settings">
+            <span>ESC</span> &times;
+          </button>
+        </div>
+      </div>
+
+      <!-- STEP 1: AUTH GATE -->
+      <form id="settings-login-form" class="settings-login-box">
+        <p class="settings-auth-hint">Enter Priyanshu's studio email and PIN / password to unlock reel uploads, edits, inbox, and security settings.</p>
+        <div class="add-field">
+          <label for="admin-login-email">STUDIO EMAIL</label>
+          <input type="email" id="admin-login-email" placeholder="priyanshusahani050@gmail.com" autocomplete="username" required />
+        </div>
+        <div class="add-field">
+          <label for="admin-login-pin">PIN / PASSWORD</label>
+          <input type="password" id="admin-login-pin" placeholder="Enter PIN or password" autocomplete="current-password" required />
+        </div>
+        <div class="settings-login-foot">
+          <span id="admin-login-error" class="settings-error-msg" role="alert"></span>
+          <button type="submit" id="admin-login-submit" class="add-reel-save-btn">UNLOCK SETTINGS</button>
+        </div>
+      </form>
+
+      <!-- STEP 2: UNLOCKED ADMIN CONSOLE -->
+      <div id="settings-console" class="settings-console" hidden>
+        <div class="settings-tabs" role="tablist">
+          <button type="button" class="settings-tab-btn is-active" data-settings-tab="reels" role="tab" aria-selected="true">REELS MANAGER</button>
+          <button type="button" class="settings-tab-btn" data-settings-tab="inbox" role="tab" aria-selected="false">CONTACT INBOX <span id="inbox-badge"></span></button>
+          <button type="button" class="settings-tab-btn" data-settings-tab="security" role="tab" aria-selected="false">RESET PASSWORD</button>
+        </div>
+
+        <!-- TAB 1: REELS MANAGER (Add / Edit / Delete) -->
+        <div id="settings-tab-reels" class="settings-pane">
+          <div class="settings-pane-bar">
+            <span id="admin-reels-count-label">Manage all reels in SQLite database</span>
+            <button type="button" id="admin-new-reel-btn" class="add-reel-trigger-btn">+ UPLOAD NEW REEL</button>
+          </div>
+
+          <form id="admin-reel-form" class="add-reel-drawer" hidden>
+            <input type="hidden" id="admin-edit-reel-id" value="" />
+            <div class="admin-form-banner">
+              <strong id="admin-form-heading">UPLOAD NEW REEL</strong>
+              <span id="admin-form-sub">Video is stored directly inside database/portfolio.db</span>
+            </div>
+            <div class="add-reel-grid">
+              <div class="add-field">
+                <label for="new-reel-video">VIDEO FILE (.MP4 / .MOV / .WEBM) <span id="video-req-hint">*</span></label>
+                <input type="file" id="new-reel-video" accept="video/mp4,video/webm,video/quicktime" />
+              </div>
+              <div class="add-field">
+                <label for="new-reel-thumb">COVER PHOTO (AUTO-CAPTURED IF BLANK)</label>
+                <input type="file" id="new-reel-thumb" accept="image/jpeg,image/png,image/webp" />
+              </div>
+              <div class="add-field">
+                <label for="new-reel-title">REEL TITLE *</label>
+                <input type="text" id="new-reel-title" placeholder="e.g. Nike Concept Commercial" required />
+              </div>
+              <div class="add-field">
+                <label for="new-reel-series">CLIENT / SERIES</label>
+                <input type="text" id="new-reel-series" placeholder="e.g. Brand Campaign" />
+              </div>
+              <div class="add-field">
+                <label for="new-reel-category">CATEGORY</label>
+                <select id="new-reel-category">
+                  <option value="Promotional Ads">Promotional Ads</option>
+                  <option value="Reels & Shorts" selected>Reels &amp; Shorts</option>
+                  <option value="Motion Graphics">Motion Graphics</option>
+                  <option value="Branded Content">Branded Content</option>
+                  <option value="Cinematic Edit">Cinematic Edit</option>
+                </select>
+              </div>
+              <div class="add-field">
+                <label for="new-reel-tools">TOOLS USED</label>
+                <input type="text" id="new-reel-tools" value="Premiere Pro · After Effects" />
+              </div>
+            </div>
+            <div class="add-field">
+              <label for="new-reel-desc">SHORT DESCRIPTION</label>
+              <input type="text" id="new-reel-desc" placeholder="Describe pacing, transitions, grading, or sound design..." />
+            </div>
+            <div class="add-reel-foot">
+              <label class="add-checkbox">
+                <input type="checkbox" id="new-reel-featured" checked />
+                <span>Feature on Home Page 3D Revolving Carousel</span>
+              </label>
+              <div class="add-reel-submit-wrap">
+                <span id="add-reel-status" class="add-reel-status" role="status" aria-live="polite"></span>
+                <button type="button" id="cancel-add-reel-btn" class="vault-filter-btn">CANCEL</button>
+                <button type="submit" id="submit-add-reel-btn" class="add-reel-save-btn">SAVE REEL</button>
+              </div>
+            </div>
+          </form>
+
+          <div class="admin-reels-list" id="admin-reels-list">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- TAB 2: CONTACT INBOX -->
+        <div id="settings-tab-inbox" class="settings-pane" hidden>
+          <div class="settings-pane-bar">
+            <span>Inquiries submitted from Contact Me</span>
+            <button type="button" id="refresh-inbox-btn" class="vault-filter-btn">REFRESH</button>
+          </div>
+          <div id="admin-inbox-list" class="admin-inbox-list">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- TAB 3: RESET PASSWORD / PIN -->
+        <div id="settings-tab-security" class="settings-pane" hidden>
+          <form id="reset-password-form" class="security-form">
+            <p class="settings-auth-hint">Change your Studio Settings PIN or password to anything you prefer (minimum 4 characters — numbers, letters, or symbols).</p>
+            <div class="add-field">
+              <label for="sec-current-pw">CURRENT PIN / PASSWORD *</label>
+              <input type="password" id="sec-current-pw" required autocomplete="current-password" />
+            </div>
+            <div class="add-field">
+              <label for="sec-new-pw">NEW PIN / PASSWORD *</label>
+              <input type="password" id="sec-new-pw" minlength="4" required autocomplete="new-password" />
+            </div>
+            <div class="add-field">
+              <label for="sec-confirm-pw">CONFIRM NEW PIN / PASSWORD *</label>
+              <input type="password" id="sec-confirm-pw" minlength="4" required autocomplete="new-password" />
+            </div>
+            <div class="settings-login-foot">
+              <span id="sec-pw-status" class="add-reel-status" role="status" aria-live="polite"></span>
+              <button type="submit" class="add-reel-save-btn">UPDATE PASSWORD</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================
+       CINEMATIC FULL-SCREEN VIDEO MODAL PLAYER
+       =================================================================== -->
+  <div id="video-modal" class="video-modal" role="dialog" aria-modal="true" aria-labelledby="modal-video-title" hidden>
+    <div class="video-modal-backdrop" id="modal-backdrop"></div>
+    <div class="video-modal-dialog">
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-series-pill" id="modal-video-series"></span>
+          <h2 id="modal-video-title" class="modal-video-title"></h2>
+        </div>
+        <button type="button" id="modal-close-btn" class="modal-close-btn magnetic" aria-label="Close video player">
+          <span>ESC</span> &times;
+        </button>
+      </div>
+
+      <div class="modal-stage">
+        <button type="button" id="modal-prev-btn" class="modal-nav-arrow modal-nav-prev" aria-label="Previous video">&#8592;</button>
+
+        <div class="modal-player-box">
+          <video id="modal-video" playsinline preload="metadata"></video>
+          <div class="modal-custom-controls" id="modal-controls">
+            <button type="button" id="player-play-btn" class="player-btn" aria-label="Play or Pause">&#9654;</button>
+            <span id="player-time" class="player-time">00:00 / 00:00</span>
+            <input type="range" id="player-seek" class="player-seek" min="0" max="100" value="0" step="0.1" aria-label="Seek video" />
+            <button type="button" id="player-mute-btn" class="player-btn" aria-label="Mute or Unmute">SOUND</button>
+            <button type="button" id="player-fs-btn" class="player-btn" aria-label="Toggle Fullscreen">&#x26F6;</button>
+          </div>
+        </div>
+
+        <button type="button" id="modal-next-btn" class="modal-nav-arrow modal-nav-next" aria-label="Next video">&#8594;</button>
+      </div>
+
+      <div class="modal-footer-meta">
+        <p id="modal-video-desc" class="modal-video-desc"></p>
+        <div class="modal-specs">
+          <span id="modal-video-tools"></span>
+          <span id="modal-video-res"></span>
+          <span id="modal-video-dur"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================
+       RESUME / PROFILE MODAL
+       =================================================================== -->
+  <div id="resume-modal" class="resume-modal" role="dialog" aria-modal="true" aria-labelledby="resume-modal-title" hidden>
+    <div class="resume-modal-backdrop" id="resume-backdrop"></div>
+    <div class="resume-modal-card" data-lenis-prevent>
+      <div class="resume-modal-head">
+        <div>
+          <span class="resume-kicker">CURRICULUM VITAE</span>
+          <h2 id="resume-modal-title" class="display-condensed-md">PRIYANSHU NISHAD</h2>
+          <p class="resume-sub">Video Editor | Motion Graphics Designer | Content Creator</p>
+        </div>
+        <button type="button" id="resume-close-btn" class="modal-close-btn light-close" aria-label="Close resume">CLOSE &times;</button>
+      </div>
+
+      <div class="resume-modal-body">
+        <div class="resume-block">
+          <h3>Professional Summary</h3>
+          <p id="res-summary"></p>
+        </div>
+        <div class="resume-two-col">
+          <div class="resume-block">
+            <h3>Core Technical Skills</h3>
+            <ul id="res-skills" class="resume-list"></ul>
+          </div>
+          <div class="resume-block">
+            <h3>Education &amp; Interests</h3>
+            <p class="res-edu-title" id="res-edu-degree"></p>
+            <p class="res-edu-sub" id="res-edu-school"></p>
+            <h4 class="res-mini-head">Interests</h4>
+            <ul id="res-interests" class="resume-list"></ul>
+          </div>
+        </div>
+        <div class="resume-block">
+          <h3>Contact &amp; Portfolio Links</h3>
+          <div class="resume-links-row">
+            <a href="mailto:priyanshusahani050@gmail.com">priyanshusahani050@gmail.com</a>
+            <a href="tel:+919113846754">+91 9113846754</a>
+            <a href="https://www.linkedin.com/in/priyanshu-nishad-00837628" target="_blank" rel="noopener noreferrer">LinkedIn Profile</a>
+            <a href="https://drive.google.com/drive/folders/1RvZhTptLp5kNBj_HFOH7VVUSFSjIVi00" target="_blank" rel="noopener noreferrer">Google Drive Portfolio</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Animation & Smooth Scroll Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
+
+  <!-- Portfolio Modules -->
+  <script src="js/data.js"></script>
+  <script src="js/carousel3d.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/animations.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
