@@ -8,6 +8,9 @@
 window.PortfolioAnimations = (function () {
   let lenis = null;
   let scrollPaused = false;
+  let cursorWake = null;
+  let particlesWake = null;
+  const cleanupCallbacks = [];
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function init() {
@@ -27,67 +30,151 @@ window.PortfolioAnimations = (function () {
     const label = document.getElementById("cursor-label");
     if (!dot || !ring) return;
 
+    let vwDesktop = window.innerWidth > 768;
     let mx = window.innerWidth / 2;
     let my = window.innerHeight / 2;
     let rx = mx;
     let ry = my;
     let shown = false;
+    let rafId = null;
+    let lastTarget = null;
+    let lastCursorText = "";
 
-    window.addEventListener("touchstart", () => {
-      document.body.classList.remove("has-custom-cursor", "cursor-active");
-      shown = false;
-    }, { passive: true });
+    const stopCursorLoop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
 
-    window.addEventListener("mousemove", (e) => {
-      if (window.innerWidth <= 768) {
+    const follow = () => {
+      rafId = null;
+      if (!shown || document.hidden || !vwDesktop) return;
+      const dx = mx - rx;
+      const dy = my - ry;
+      rx += dx * 0.16;
+      ry += dy * 0.16;
+      ring.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0)`;
+      if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+        rafId = requestAnimationFrame(follow);
+      } else {
+        rx = mx;
+        ry = my;
+        ring.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0)`;
+      }
+    };
+
+    const wakeCursorLoop = () => {
+      if (!rafId && shown && !document.hidden && vwDesktop) {
+        rafId = requestAnimationFrame(follow);
+      }
+    };
+    cursorWake = wakeCursorLoop;
+
+    const onResize = () => {
+      vwDesktop = window.innerWidth > 768;
+      if (!vwDesktop) {
         document.body.classList.remove("has-custom-cursor", "cursor-active");
         shown = false;
-        return;
+        stopCursorLoop();
       }
+    };
+
+    const onTouchStart = () => {
+      document.body.classList.remove("has-custom-cursor", "cursor-active");
+      shown = false;
+      stopCursorLoop();
+    };
+
+    const onMouseMove = (e) => {
+      if (!vwDesktop) return;
       mx = e.clientX;
       my = e.clientY;
       if (!shown) {
+        rx = mx;
+        ry = my;
+        ring.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0)`;
         document.body.classList.add("has-custom-cursor");
         shown = true;
       }
       dot.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
+      wakeCursorLoop();
 
-      const hit = e.target.closest("[data-cursor]");
-      if (hit) {
-        document.body.classList.add("cursor-active");
-        label.textContent = hit.getAttribute("data-cursor") || "";
-      } else {
-        document.body.classList.remove("cursor-active");
-        label.textContent = "";
+      if (e.target !== lastTarget) {
+        lastTarget = e.target;
+        const hit = e.target && e.target.closest ? e.target.closest("[data-cursor]") : null;
+        const nextText = hit ? (hit.getAttribute("data-cursor") || "") : "";
+        if (nextText) {
+          document.body.classList.add("cursor-active");
+          if (label && lastCursorText !== nextText) {
+            label.textContent = nextText;
+            lastCursorText = nextText;
+          }
+        } else {
+          document.body.classList.remove("cursor-active");
+          if (label && lastCursorText !== "") {
+            label.textContent = "";
+            lastCursorText = "";
+          }
+        }
       }
-    });
+    };
 
-    document.addEventListener("mouseleave", () => {
-      document.body.classList.remove("has-custom-cursor");
+    const onMouseLeave = () => {
+      document.body.classList.remove("has-custom-cursor", "cursor-active");
       shown = false;
-    });
+      lastTarget = null;
+      lastCursorText = "";
+      if (label) label.textContent = "";
+      stopCursorLoop();
+    };
 
-    function follow() {
-      rx += (mx - rx) * 0.16;
-      ry += (my - ry) * 0.16;
-      ring.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0)`;
-      requestAnimationFrame(follow);
-    }
-    requestAnimationFrame(follow);
+    const onScrollResetCursor = () => {
+      if (!lastTarget && !lastCursorText) return;
+      document.body.classList.remove("cursor-active");
+      lastTarget = null;
+      lastCursorText = "";
+      if (label) label.textContent = "";
+    };
+
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    window.addEventListener("scroll", onScrollResetCursor, { passive: true });
+    document.addEventListener("mouseleave", onMouseLeave);
+
+    cleanupCallbacks.push(() => {
+      stopCursorLoop();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("scroll", onScrollResetCursor);
+      document.removeEventListener("mouseleave", onMouseLeave);
+    });
   }
 
   function initMagneticButtons() {
     if (reducedMotion || window.matchMedia("(pointer: coarse)").matches) return;
     document.querySelectorAll(".magnetic").forEach((el) => {
-      el.addEventListener("mousemove", (e) => {
-        const r = el.getBoundingClientRect();
+      let cachedRect = null;
+      const onEnter = () => {
+        if (window.innerWidth <= 768) return;
+        cachedRect = el.getBoundingClientRect();
+      };
+      const onMove = (e) => {
+        if (window.innerWidth <= 768) return;
+        const r = cachedRect || (cachedRect = el.getBoundingClientRect());
         const dx = (e.clientX - (r.left + r.width / 2)) * 0.24;
         const dy = (e.clientY - (r.top + r.height / 2)) * 0.24;
         el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
-      });
-      el.addEventListener("mouseleave", () => {
+      };
+      const onLeave = () => {
+        cachedRect = null;
         el.style.transform = "translate3d(0, 0, 0)";
-      });
+      };
+      el.addEventListener("mouseenter", onEnter, { passive: true });
+      el.addEventListener("mousemove", onMove, { passive: true });
+      el.addEventListener("mouseleave", onLeave);
     });
   }
 
@@ -95,15 +182,24 @@ window.PortfolioAnimations = (function () {
     const canvas = document.getElementById("sky-particles");
     if (!canvas || reducedMotion) return;
     const ctx = canvas.getContext("2d");
+    const heroStage = document.getElementById("hero-transition-stage");
     const motes = [];
-    const MOTE_COUNT = 28;
+    const MOTE_COUNT = 22;
+    let heroVisible = true;
+    let rafId = null;
+    let resizeTimer = null;
 
     function resize() {
       canvas.width = canvas.offsetWidth || window.innerWidth;
       canvas.height = canvas.offsetHeight || window.innerHeight;
     }
     resize();
-    window.addEventListener("resize", resize);
+
+    const onResize = () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(resize, 140);
+    };
+    window.addEventListener("resize", onResize, { passive: true });
 
     const palette = [
       "rgba(255, 232, 168, 0.72)",
@@ -126,7 +222,20 @@ window.PortfolioAnimations = (function () {
       });
     }
 
+    function stopParticles() {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+
+    function shouldDraw() {
+      return heroVisible && !document.hidden && !scrollPaused;
+    }
+
     function draw() {
+      rafId = null;
+      if (!shouldDraw()) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const m of motes) {
         m.x += m.vx;
@@ -146,9 +255,45 @@ window.PortfolioAnimations = (function () {
         ctx.fill();
         ctx.restore();
       }
-      requestAnimationFrame(draw);
+      rafId = requestAnimationFrame(draw);
     }
-    requestAnimationFrame(draw);
+
+    const wakeParticles = () => {
+      if (!rafId && shouldDraw()) {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+    particlesWake = wakeParticles;
+
+    let heroObserver = null;
+    if (heroStage && "IntersectionObserver" in window) {
+      heroObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            heroVisible = entry.isIntersecting;
+            if (heroVisible) wakeParticles();
+            else stopParticles();
+          });
+        },
+        { threshold: 0.02 }
+      );
+      heroObserver.observe(heroStage);
+    }
+
+    const onVisibility = () => {
+      if (document.hidden) stopParticles();
+      else wakeParticles();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    cleanupCallbacks.push(() => {
+      stopParticles();
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (heroObserver) heroObserver.disconnect();
+    });
+
+    wakeParticles();
   }
 
   /* ------------------------------------------------------------------------
@@ -389,10 +534,11 @@ window.PortfolioAnimations = (function () {
     document.querySelectorAll(".ref2-panel-card").forEach((panel) => {
       gsap.fromTo(
         panel,
-        { y: 44, clipPath: "inset(6% 2% 6% 2%)" },
+        { y: 44, scale: 0.965, opacity: 0.86 },
         {
           y: 0,
-          clipPath: "inset(0% 0% 0% 0%)",
+          scale: 1,
+          opacity: 1,
           ease: "power2.out",
           scrollTrigger: {
             trigger: panel,
@@ -440,6 +586,10 @@ window.PortfolioAnimations = (function () {
 
   function pauseScroll(flag) {
     scrollPaused = flag;
+    if (!flag) {
+      if (particlesWake) particlesWake();
+      if (cursorWake) cursorWake();
+    }
     if (!lenis) return;
     if (flag) lenis.stop();
     else lenis.start();
@@ -451,10 +601,20 @@ window.PortfolioAnimations = (function () {
     }
   }
 
+  function cleanup() {
+    while (cleanupCallbacks.length) {
+      const fn = cleanupCallbacks.pop();
+      try {
+        fn();
+      } catch (_) {}
+    }
+  }
+
   return {
     init,
     scrollToTarget,
     pauseScroll,
-    refreshTriggers
+    refreshTriggers,
+    cleanup
   };
 })();

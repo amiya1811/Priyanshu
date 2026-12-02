@@ -216,8 +216,13 @@
       const vidObj = resolveSectionReel(panel.videoId, panel.category, usedIds);
       if (!vidObj) return;
 
+      const media = window.PortfolioMedia;
       const hasVideo = Boolean(vidObj.videoUrl);
-      const hasThumb = Boolean(vidObj.thumbUrl);
+      const rawThumb = vidObj.thumbUrl || "";
+      const thumbSrc = rawThumb
+        ? (media ? media.optimizeImageUrl(rawThumb, 960) : rawThumb)
+        : (media && hasVideo ? media.deriveVideoPosterUrl(vidObj.videoUrl, 960) : "");
+      const hasThumb = Boolean(thumbSrc);
 
       const article = document.createElement("article");
       article.className = "ref2-panel-card" + (hasVideo ? "" : " is-placeholder");
@@ -228,12 +233,13 @@
 
       if (hasThumb) {
         const img = document.createElement("img");
-        img.src = vidObj.thumbUrl;
+        img.src = thumbSrc;
         img.alt = vidObj.title;
         img.loading = "lazy";
+        img.decoding = "async";
         img.addEventListener("error", () => {
           img.hidden = true;
-          article.classList.add("is-placeholder");
+          if (!hasVideo) article.classList.add("is-placeholder");
         });
         article.appendChild(img);
       }
@@ -244,9 +250,9 @@
         video.loop = true;
         video.playsInline = true;
         video.preload = "none";
-        if (hasThumb) video.poster = vidObj.thumbUrl;
+        if (hasThumb) video.poster = thumbSrc;
         article.appendChild(video);
-        window.PortfolioPlayer.attachLazyInlineVideo(article, video, vidObj.videoUrl, true);
+        window.PortfolioPlayer.attachLazyInlineVideo(article, video, vidObj.videoUrl, true, "inline");
       } else {
         const placeholderMark = document.createElement("div");
         placeholderMark.className = "panel-placeholder-mark";
@@ -312,8 +318,13 @@
       const vidObj = resolveServiceVid(srv);
       if (!vidObj) return;
 
+      const media = window.PortfolioMedia;
       const hasVideo = Boolean(vidObj.videoUrl);
-      const hasThumb = Boolean(vidObj.thumbUrl);
+      const rawThumb = vidObj.thumbUrl || "";
+      const thumbSrc = rawThumb
+        ? (media ? media.optimizeImageUrl(rawThumb, 800) : rawThumb)
+        : (media && hasVideo ? media.deriveVideoPosterUrl(vidObj.videoUrl, 800) : "");
+      const hasThumb = Boolean(thumbSrc);
 
       titleEl.textContent = vidObj.title;
       captionEl.textContent = srv.caption;
@@ -323,8 +334,9 @@
       previewFrame.classList.toggle("is-placeholder", !hasVideo);
 
       if (hasThumb) {
-        posterEl.src = vidObj.thumbUrl;
+        posterEl.src = thumbSrc;
         posterEl.alt = vidObj.title;
+        posterEl.decoding = "async";
         posterEl.hidden = false;
       } else {
         posterEl.removeAttribute("src");
@@ -334,9 +346,17 @@
 
       if (hasVideo) {
         videoEl.hidden = false;
-        if (autoPlay) {
-          videoEl.pause();
-          videoEl.src = vidObj.videoUrl;
+        videoEl.preload = "none";
+        if (hasThumb) videoEl.poster = thumbSrc;
+        if (autoPlay && !document.hidden) {
+          if (window.PortfolioPlayer && window.PortfolioPlayer.pauseAllInlineVideos) {
+            window.PortfolioPlayer.pauseAllInlineVideos(videoEl);
+          }
+          const nextSrc = media ? media.optimizeVideoUrl(vidObj.videoUrl, "inline") : vidObj.videoUrl;
+          if (videoEl.src !== nextSrc) {
+            videoEl.pause();
+            videoEl.src = nextSrc;
+          }
           previewFrame.classList.add("is-playing");
           videoEl.play().catch(() => {});
         }
@@ -393,6 +413,20 @@
           if (vidObj) window.PortfolioPlayer.openById(vidObj.id);
         }
       });
+      if ("IntersectionObserver" in window && videoEl) {
+        const srvIo = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting && !videoEl.paused) {
+                videoEl.pause();
+                previewFrame.classList.remove("is-playing");
+              }
+            });
+          },
+          { threshold: 0.05 }
+        );
+        srvIo.observe(previewFrame);
+      }
       servicesBound = true;
     }
 
@@ -427,8 +461,13 @@
       const vidObj = resolveSectionReel(id, baseItem && baseItem.category, usedIds);
       if (!vidObj) return;
 
+      const media = window.PortfolioMedia;
       const hasVideo = Boolean(vidObj.videoUrl);
-      const hasThumb = Boolean(vidObj.thumbUrl);
+      const rawThumb = vidObj.thumbUrl || "";
+      const thumbSrc = rawThumb
+        ? (media ? media.optimizeImageUrl(rawThumb, 640) : rawThumb)
+        : (media && hasVideo ? media.deriveVideoPosterUrl(vidObj.videoUrl, 640) : "");
+      const hasThumb = Boolean(thumbSrc);
 
       const tile = document.createElement("div");
       tile.className = "collage-tile" + (hasVideo ? "" : " is-placeholder");
@@ -439,12 +478,13 @@
 
       if (hasThumb) {
         const img = document.createElement("img");
-        img.src = vidObj.thumbUrl;
+        img.src = thumbSrc;
         img.alt = vidObj.title;
         img.loading = "lazy";
+        img.decoding = "async";
         img.addEventListener("error", () => {
           img.hidden = true;
-          tile.classList.add("is-placeholder");
+          if (!hasVideo) tile.classList.add("is-placeholder");
         });
         tile.appendChild(img);
       }
@@ -455,9 +495,9 @@
         video.loop = true;
         video.playsInline = true;
         video.preload = "none";
-        if (hasThumb) video.poster = vidObj.thumbUrl;
+        if (hasThumb) video.poster = thumbSrc;
         tile.appendChild(video);
-        window.PortfolioPlayer.attachLazyInlineVideo(tile, video, vidObj.videoUrl, true);
+        window.PortfolioPlayer.attachLazyInlineVideo(tile, video, vidObj.videoUrl, true, "inline");
       }
 
       const cover = document.createElement("div");
@@ -505,8 +545,13 @@
 
       gridEl.innerHTML = "";
       list.forEach((vidObj, idx) => {
+        const media = window.PortfolioMedia;
         const hasVideo = Boolean(vidObj.videoUrl);
-        const hasThumb = Boolean(vidObj.thumbUrl);
+        const rawThumb = vidObj.thumbUrl || "";
+        const thumbSrc = rawThumb
+          ? (media ? media.optimizeImageUrl(rawThumb, 480) : rawThumb)
+          : (media && hasVideo ? media.deriveVideoPosterUrl(vidObj.videoUrl, 480) : "");
+        const hasThumb = Boolean(thumbSrc);
 
         const card = document.createElement("article");
         card.className = "vault-card" + (hasVideo ? "" : " is-placeholder");
@@ -520,12 +565,13 @@
 
         if (hasThumb) {
           const img = document.createElement("img");
-          img.src = vidObj.thumbUrl;
+          img.src = thumbSrc;
           img.alt = vidObj.title;
           img.loading = "lazy";
+          img.decoding = "async";
           img.addEventListener("error", () => {
             img.hidden = true;
-            card.classList.add("is-placeholder");
+            if (!hasVideo) card.classList.add("is-placeholder");
           });
           thumbBox.appendChild(img);
         }
@@ -536,9 +582,9 @@
           video.loop = true;
           video.playsInline = true;
           video.preload = "none";
-          if (hasThumb) video.poster = vidObj.thumbUrl;
+          if (hasThumb) video.poster = thumbSrc;
           thumbBox.appendChild(video);
-          window.PortfolioPlayer.attachLazyInlineVideo(card, video, vidObj.videoUrl, false);
+          window.PortfolioPlayer.attachLazyInlineVideo(card, video, vidObj.videoUrl, false, "vault");
         }
 
         const coverOverlay = document.createElement("div");
@@ -734,11 +780,39 @@
       } catch (_) {}
     }
 
+    const emailInput = document.getElementById("admin-login-email");
+    const pinInput = document.getElementById("admin-login-pin");
+    const togglePinBtn = document.getElementById("toggle-pin-visibility");
+
+    function setPinVisible(visible) {
+      const show = Boolean(visible);
+      if (pinInput) pinInput.type = show ? "text" : "password";
+      if (togglePinBtn) {
+        togglePinBtn.setAttribute("aria-pressed", show ? "true" : "false");
+        togglePinBtn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      }
+    }
+
+    function clearAuthFields() {
+      if (loginForm) loginForm.reset();
+      if (emailInput) emailInput.value = "";
+      if (pinInput) pinInput.value = "";
+      setPinVisible(false);
+    }
+
+    if (togglePinBtn && pinInput) {
+      togglePinBtn.addEventListener("click", () => {
+        setPinVisible(pinInput.type === "password");
+        pinInput.focus();
+      });
+    }
+
     function showAuthGate() {
       loginForm.hidden = false;
       consoleView.hidden = true;
       logoutBtn.hidden = true;
       loginErr.textContent = "";
+      clearAuthFields();
     }
 
     function showUnlockedConsole() {
@@ -750,6 +824,7 @@
     }
 
     async function openSettingsModal() {
+      clearAuthFields();
       modal.hidden = false;
       window.PortfolioPlayer.updateBodyModalLock();
       const tok = getToken();
@@ -766,12 +841,12 @@
       }
       setToken("");
       showAuthGate();
-      const emailField = document.getElementById("admin-login-email");
-      if (emailField) emailField.focus();
+      if (emailInput) emailInput.focus();
     }
 
     function closeSettingsModal() {
       modal.hidden = true;
+      setPinVisible(false);
       window.PortfolioPlayer.updateBodyModalLock();
     }
 
@@ -802,8 +877,8 @@
     loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       loginErr.textContent = "";
-      const email = document.getElementById("admin-login-email").value.trim();
-      const password = document.getElementById("admin-login-pin").value;
+      const email = (emailInput ? emailInput.value : "").trim();
+      const password = pinInput ? pinInput.value : "";
 
       try {
         const res = await fetch("/api/admin/login", {
@@ -817,7 +892,7 @@
           return;
         }
         setToken(data.token);
-        loginForm.reset();
+        clearAuthFields();
         showUnlockedConsole();
       } catch (_) {
         loginErr.textContent = "Server not reachable. Launch portfolio via server.py.";

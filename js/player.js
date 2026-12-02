@@ -42,6 +42,16 @@ window.PortfolioPlayer = (function () {
   let onAllReelsFilterCb = null;
   let musicDuckHook = null;
 
+  let activeInlineEntry = null;
+  const inlineEntries = new Map();
+  const visibleInlineRatios = new Map();
+  let sharedInlineObserver = null;
+  let globalEventsBound = false;
+
+  function mediaHelper() {
+    return window.PortfolioMedia || null;
+  }
+
   function formatTime(sec) {
     if (!Number.isFinite(sec)) return "00:00";
     const m = Math.floor(sec / 60);
@@ -49,11 +59,142 @@ window.PortfolioPlayer = (function () {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
+  function pauseAllInlineVideos(excludeVideoEl = null) {
+    inlineEntries.forEach((entry) => {
+      if (!entry.containerEl.isConnected) {
+        if (sharedInlineObserver) sharedInlineObserver.unobserve(entry.containerEl);
+        inlineEntries.delete(entry.containerEl);
+        visibleInlineRatios.delete(entry.containerEl);
+        return;
+      }
+      if (excludeVideoEl && entry.videoEl === excludeVideoEl) return;
+      stopInlineEntry(entry, false);
+    });
+    if (activeInlineEntry && activeInlineEntry.videoEl !== excludeVideoEl) {
+      activeInlineEntry = null;
+    }
+  }
+
+  function stopInlineEntry(entry, shouldDetach = false) {
+    if (!entry) return;
+    entry.containerEl.classList.remove("is-playing", "is-buffering");
+    try {
+      if (!entry.videoEl.paused) entry.videoEl.pause();
+    } catch (_) {}
+    if (shouldDetach && entry.loaded) {
+      try {
+        entry.videoEl.removeAttribute("src");
+        entry.videoEl.load();
+      } catch (_) {}
+      entry.loaded = false;
+    }
+    if (activeInlineEntry === entry) {
+      activeInlineEntry = null;
+    }
+  }
+
+  function playInlineEntry(entry) {
+    if (!entry || !entry.url || entry.errored || document.hidden) return;
+    const anyBlockingModal =
+      (modal && !modal.hidden) ||
+      (resumeModal && !resumeModal.hidden) ||
+      (settingsModal && !settingsModal.hidden);
+    if (anyBlockingModal) return;
+
+    if (activeInlineEntry && activeInlineEntry !== entry) {
+      stopInlineEntry(activeInlineEntry, false);
+    }
+
+    if (!entry.loaded) {
+      entry.videoEl.preload = "metadata";
+      entry.videoEl.src = entry.url;
+      entry.loaded = true;
+    }
+
+    activeInlineEntry = entry;
+    if (entry.videoEl.readyState >= 2) {
+      entry.containerEl.classList.add("is-playing");
+    }
+    const p = entry.videoEl.play();
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  }
+
+  function pickMostVisibleInlineVideo() {
+    if (document.hidden) return;
+    const anyModalOpen = document.body.classList.contains("modal-open");
+    if (anyModalOpen) return;
+
+    let bestEntry = null;
+    let bestRatio = 0.28;
+
+    visibleInlineRatios.forEach((ratio, el) => {
+      if (!el.isConnected) {
+        visibleInlineRatios.delete(el);
+        inlineEntries.delete(el);
+        if (sharedInlineObserver) sharedInlineObserver.unobserve(el);
+        return;
+      }
+      const entry = inlineEntries.get(el);
+      if (!entry || !entry.autoPlayInView || entry.errored) return;
+      if (ratio > bestRatio) {
+        bestRatio = ratio;
+        bestEntry = entry;
+      }
+    });
+
+    if (bestEntry) {
+      playInlineEntry(bestEntry);
+    } else if (activeInlineEntry && activeInlineEntry.autoPlayInView) {
+      stopInlineEntry(activeInlineEntry, false);
+    }
+  }
+
+  function getSharedInlineObserver() {
+    if (sharedInlineObserver || !("IntersectionObserver" in window)) return sharedInlineObserver;
+    sharedInlineObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((ioEntry) => {
+          const el = ioEntry.target;
+          const entry = inlineEntries.get(el);
+          if (!el.isConnected || !entry) {
+            sharedInlineObserver.unobserve(el);
+            visibleInlineRatios.delete(el);
+            inlineEntries.delete(el);
+            return;
+          }
+          if (ioEntry.isIntersecting) {
+            visibleInlineRatios.set(el, ioEntry.intersectionRatio);
+          } else {
+            visibleInlineRatios.delete(el);
+            stopInlineEntry(entry, true);
+          }
+        });
+        pickMostVisibleInlineVideo();
+      },
+      { threshold: [0, 0.25, 0.45, 0.7] }
+    );
+    return sharedInlineObserver;
+  }
+
+  function bindGlobalVideoCoordinator() {
+    if (globalEventsBound) return;
+    globalEventsBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        pauseAllInlineVideos();
+        if (videoEl && !videoEl.paused) videoEl.pause();
+      } else {
+        pickMostVisibleInlineVideo();
+      }
+    });
+  }
+
   function init(videos) {
     playlist = videos.slice();
     bindVideoEvents();
     bindAllReelsEvents();
     bindResumeEvents();
+    bindGlobalVideoCoordinator();
   }
 
   function setPlaylist(videos) {
@@ -72,6 +213,17 @@ window.PortfolioPlayer = (function () {
       (settingsModal && !settingsModal.hidden);
 
     document.body.classList.toggle("modal-open", Boolean(anyOpen));
+    if (anyOpen) {
+      pauseAllInlineVideos();
+      if (window.Carousel3D && window.Carousel3D.pauseAllVideos) {
+        window.Carousel3D.pauseAllVideos(false);
+      }
+    } else {
+      pickMostVisibleInlineVideo();
+      if (window.Carousel3D && window.Carousel3D.requestSync) {
+        window.Carousel3D.requestSync();
+      }
+    }
     if (window.PortfolioAnimations && window.PortfolioAnimations.pauseScroll) {
       window.PortfolioAnimations.pauseScroll(Boolean(anyOpen));
     }
@@ -121,6 +273,18 @@ window.PortfolioPlayer = (function () {
       playBtn.innerHTML = "&#9654;";
     });
 
+    videoEl.addEventListener("waiting", () => {
+      videoEl.classList.add("is-buffering");
+    });
+
+    videoEl.addEventListener("playing", () => {
+      videoEl.classList.remove("is-buffering");
+    });
+
+    videoEl.addEventListener("error", () => {
+      videoEl.classList.remove("is-buffering");
+    });
+
     videoEl.addEventListener("ended", () => {
       playBtn.innerHTML = "&#9654;";
     });
@@ -160,8 +324,13 @@ window.PortfolioPlayer = (function () {
     if (!playlist.length) return;
     currentIndex = (idx + playlist.length) % playlist.length;
     const item = playlist[currentIndex];
-    const thumbSrc = item.thumbUrl || "";
-    const videoSrc = item.videoUrl || "";
+    const media = mediaHelper();
+    const rawThumb = item.thumbUrl || "";
+    const rawVideo = item.videoUrl || "";
+    const thumbSrc = rawThumb
+      ? (media ? media.optimizeImageUrl(rawThumb, 960) : rawThumb)
+      : (media && rawVideo ? media.deriveVideoPosterUrl(rawVideo, 960) : "");
+    const videoSrc = media ? media.optimizeVideoUrl(rawVideo, "modal") : rawVideo;
 
     seriesEl.textContent = `${item.series} · ${item.category}`;
     titleEl.textContent = item.title;
@@ -191,6 +360,7 @@ window.PortfolioPlayer = (function () {
 
     if (thumbSrc) videoEl.poster = thumbSrc;
     else videoEl.removeAttribute("poster");
+    videoEl.preload = "metadata";
     videoEl.src = videoSrc;
     videoEl.muted = false;
     muteBtn.textContent = "SOUND";
@@ -305,42 +475,49 @@ window.PortfolioPlayer = (function () {
     }
   }
 
-  function attachLazyInlineVideo(containerEl, videoEl, videoUrl, autoPlayInView = false) {
-    if (!videoUrl || !videoEl) return;
-    let loaded = false;
+  function attachLazyInlineVideo(containerEl, videoEl, videoUrl, autoPlayInView = false, preset = "inline") {
+    if (!videoUrl || !videoEl || !containerEl) return;
+    const media = mediaHelper();
+    const optimizedUrl = media ? media.optimizeVideoUrl(videoUrl, preset) : videoUrl;
 
-    const ensureAndPlay = () => {
-      if (!loaded) {
-        videoEl.src = videoUrl;
-        loaded = true;
+    videoEl.preload = "none";
+    const entry = {
+      containerEl,
+      videoEl,
+      url: optimizedUrl,
+      autoPlayInView: Boolean(autoPlayInView),
+      loaded: false,
+      errored: false
+    };
+
+    inlineEntries.set(containerEl, entry);
+
+    videoEl.addEventListener("playing", () => {
+      entry.containerEl.classList.add("is-playing");
+      entry.containerEl.classList.remove("is-buffering");
+    });
+
+    videoEl.addEventListener("waiting", () => {
+      entry.containerEl.classList.add("is-buffering");
+    });
+
+    videoEl.addEventListener("error", () => {
+      entry.errored = true;
+      stopInlineEntry(entry, true);
+    });
+
+    containerEl.addEventListener("mouseenter", () => playInlineEntry(entry));
+    containerEl.addEventListener("mouseleave", () => {
+      if (!entry.autoPlayInView) {
+        stopInlineEntry(entry, false);
+      } else {
+        pickMostVisibleInlineVideo();
       }
-      containerEl.classList.add("is-playing");
-      const p = videoEl.play();
-      if (p && typeof p.catch === "function") p.catch(() => {});
-    };
+    });
 
-    const stopPlayback = () => {
-      containerEl.classList.remove("is-playing");
-      videoEl.pause();
-    };
-
-    containerEl.addEventListener("mouseenter", ensureAndPlay);
-    containerEl.addEventListener("mouseleave", stopPlayback);
-
-    if (autoPlayInView && "IntersectionObserver" in window) {
-      const io = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting && entry.intersectionRatio >= 0.18) {
-              ensureAndPlay();
-            } else if (!entry.isIntersecting) {
-              stopPlayback();
-            }
-          });
-        },
-        { threshold: [0.05, 0.18] }
-      );
-      io.observe(containerEl);
+    if (autoPlayInView) {
+      const io = getSharedInlineObserver();
+      if (io) io.observe(containerEl);
     }
   }
 
@@ -356,6 +533,7 @@ window.PortfolioPlayer = (function () {
     openResume,
     closeVideo,
     closeResume,
-    attachLazyInlineVideo
+    attachLazyInlineVideo,
+    pauseAllInlineVideos
   };
 })();

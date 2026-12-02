@@ -496,15 +496,28 @@
       </div>
 
       <!-- STEP 1: AUTH GATE -->
-      <form id="settings-login-form" class="settings-login-box">
+      <form id="settings-login-form" class="settings-login-box" autocomplete="off">
         <p class="settings-auth-hint">Enter Priyanshu's studio email and PIN / password to unlock reel uploads, edits, inbox, and security settings.</p>
         <div class="add-field">
           <label for="admin-login-email">STUDIO EMAIL</label>
-          <input type="email" id="admin-login-email" placeholder="priyanshusahani050@gmail.com" autocomplete="username" required />
+          <input type="email" id="admin-login-email" placeholder="" autocomplete="off" required />
         </div>
         <div class="add-field">
           <label for="admin-login-pin">PIN / PASSWORD</label>
-          <input type="password" id="admin-login-pin" placeholder="Enter PIN or password" autocomplete="current-password" required />
+          <div class="pin-input-wrap">
+            <input type="password" id="admin-login-pin" placeholder="Enter PIN or password" autocomplete="new-password" required />
+            <button type="button" id="toggle-pin-visibility" class="pin-toggle-btn" aria-label="Show password" aria-pressed="false">
+              <svg class="icon-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <svg class="icon-eye-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94" />
+                <path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 7 11 7a21.78 21.78 0 0 1-2.16 3.19" />
+                <line x1="1" y1="1" x2="23" y2="23" />
+              </svg>
+            </button>
+          </div>
         </div>
         <div class="settings-login-foot">
           <span id="admin-login-error" class="settings-error-msg" role="alert"></span>
