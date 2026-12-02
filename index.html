@@ -566,9 +566,28 @@
                 <input type="text" id="new-reel-tools" value="Premiere Pro · After Effects" />
               </div>
             </div>
-            <div class="add-field">
-              <label for="new-reel-desc">SHORT DESCRIPTION</label>
-              <input type="text" id="new-reel-desc" placeholder="Describe pacing, transitions, grading, or sound design..." />
+            <div class="add-reel-desc-row">
+              <div class="add-field">
+                <label for="new-reel-desc">SHORT DESCRIPTION</label>
+                <input type="text" id="new-reel-desc" placeholder="Describe pacing, transitions, grading, or sound design..." />
+              </div>
+              <div class="add-field add-field-order">
+                <label for="new-reel-sort-order">DISPLAY ORDER</label>
+                <input type="number" id="new-reel-sort-order" step="1" placeholder="Auto" />
+              </div>
+            </div>
+            <div id="admin-video-preview-wrap" class="admin-video-preview-wrap" hidden>
+              <video id="admin-video-preview" class="admin-video-preview" muted controls playsinline preload="metadata"></video>
+              <span id="admin-video-preview-meta" class="admin-video-preview-meta"></span>
+            </div>
+            <div id="upload-progress-wrap" class="upload-progress-wrap" hidden>
+              <div class="upload-progress-head">
+                <span id="upload-progress-stage">Preparing upload...</span>
+                <span id="upload-progress-pct">0%</span>
+              </div>
+              <div class="upload-progress-track">
+                <div id="upload-progress-bar" class="upload-progress-bar" style="width: 0%"></div>
+              </div>
             </div>
             <div class="add-reel-foot">
               <label class="add-checkbox">
@@ -577,6 +596,7 @@
               </label>
               <div class="add-reel-submit-wrap">
                 <span id="add-reel-status" class="add-reel-status" role="status" aria-live="polite"></span>
+                <button type="button" id="admin-retry-btn" class="admin-edit-btn" hidden>RETRY UPLOAD</button>
                 <button type="button" id="cancel-add-reel-btn" class="vault-filter-btn">CANCEL</button>
                 <button type="submit" id="submit-add-reel-btn" class="add-reel-save-btn">SAVE REEL</button>
               </div>

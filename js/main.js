@@ -690,10 +690,25 @@
     const formSub = document.getElementById("admin-form-sub");
     const videoReqHint = document.getElementById("video-req-hint");
     const cancelReelBtn = document.getElementById("cancel-add-reel-btn");
+    const retryBtn = document.getElementById("admin-retry-btn");
     const statusEl = document.getElementById("add-reel-status");
     const submitBtn = document.getElementById("submit-add-reel-btn");
     const adminReelsList = document.getElementById("admin-reels-list");
     const adminReelsLabel = document.getElementById("admin-reels-count-label");
+    const previewWrap = document.getElementById("admin-video-preview-wrap");
+    const previewVideo = document.getElementById("admin-video-preview");
+    const previewMeta = document.getElementById("admin-video-preview-meta");
+    const progressWrap = document.getElementById("upload-progress-wrap");
+    const progressStage = document.getElementById("upload-progress-stage");
+    const progressBar = document.getElementById("upload-progress-bar");
+    const progressPct = document.getElementById("upload-progress-pct");
+    const videoFileInput = document.getElementById("new-reel-video");
+    const sortOrderInput = document.getElementById("new-reel-sort-order");
+
+    let isUploading = false;
+    let activePreviewBlobUrl = "";
+
+    const CHUNK_BYTES = 20 * 1024 * 1024; // 20 MB chunks for large Cloudinary resumable uploads
 
     const inboxList = document.getElementById("admin-inbox-list");
     const inboxBadge = document.getElementById("inbox-badge");
@@ -822,18 +837,77 @@
       showAuthGate();
     });
 
+    function setUploadProgress(visible, stageText = "", pct = 0) {
+      if (!progressWrap) return;
+      progressWrap.hidden = !visible;
+      if (!visible) return;
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      if (progressStage) progressStage.textContent = stageText;
+      if (progressBar) progressBar.style.width = `${clamped}%`;
+      if (progressPct) progressPct.textContent = `${clamped}%`;
+    }
+
+    function setFormStatus(msg, isError = false) {
+      if (!statusEl) return;
+      statusEl.textContent = msg;
+      statusEl.classList.toggle("is-error", Boolean(isError));
+    }
+
+    function setVideoPreview(srcOrFile, metaText = "") {
+      if (activePreviewBlobUrl) {
+        URL.revokeObjectURL(activePreviewBlobUrl);
+        activePreviewBlobUrl = "";
+      }
+      if (!previewWrap || !previewVideo) return;
+      if (!srcOrFile) {
+        previewVideo.pause();
+        previewVideo.removeAttribute("src");
+        previewVideo.load();
+        previewWrap.hidden = true;
+        if (previewMeta) previewMeta.textContent = "";
+        return;
+      }
+      let src = "";
+      if (typeof srcOrFile === "string") {
+        src = srcOrFile;
+      } else {
+        activePreviewBlobUrl = URL.createObjectURL(srcOrFile);
+        src = activePreviewBlobUrl;
+      }
+      previewVideo.src = src;
+      if (previewMeta) previewMeta.textContent = metaText;
+      previewWrap.hidden = false;
+    }
+
+    if (videoFileInput) {
+      videoFileInput.addEventListener("change", () => {
+        const file = videoFileInput.files && videoFileInput.files[0];
+        if (retryBtn) retryBtn.hidden = true;
+        if (file) {
+          const mb = (file.size / (1024 * 1024)).toFixed(2);
+          setVideoPreview(file, `${file.name} · ${mb} MB (ready to upload)`);
+        } else {
+          setVideoPreview(null);
+        }
+      });
+    }
+
     // New Extra Reel vs Fill Dummy Slot vs Edit Reel Form
     function openCreateExtraReelForm() {
       editIdInput.value = "";
       if (slotIdInput) slotIdInput.value = "";
       reelForm.reset();
+      if (sortOrderInput) sortOrderInput.value = "";
       document.getElementById("new-reel-title").placeholder = "e.g. Nike Concept Commercial";
       document.getElementById("new-reel-tools").value = "Premiere Pro · After Effects";
       document.getElementById("new-reel-featured").checked = true;
       formHeading.textContent = "ADD EXTRA REEL";
-      if (formSub) formSub.textContent = "Extra reel appears in All Reels and on Home 3D Carousel if checked below.";
+      if (formSub) formSub.textContent = "Uploads directly to Cloudinary & reflects across All Reels and Home 3D Carousel.";
       videoReqHint.textContent = "*";
-      statusEl.textContent = "";
+      setFormStatus("");
+      setUploadProgress(false);
+      setVideoPreview(null);
+      if (retryBtn) retryBtn.hidden = true;
       reelForm.hidden = false;
       reelForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
@@ -842,6 +916,7 @@
       editIdInput.value = "";
       if (slotIdInput) slotIdInput.value = slot.id;
       reelForm.reset();
+      if (sortOrderInput) sortOrderInput.value = "";
       document.getElementById("new-reel-title").placeholder = `e.g. ${slot.title}`;
       document.getElementById("new-reel-series").value = slot.series || "";
       document.getElementById("new-reel-category").value = slot.category || "Reels & Shorts";
@@ -849,10 +924,13 @@
       document.getElementById("new-reel-featured").checked = Boolean(slot.ref1Featured);
       formHeading.textContent = `FILL DUMMY SLOT ${String(slotNum).padStart(2, "0")}`;
       if (formSub) {
-        formSub.textContent = `Places video directly into: ${placements.join(" · ") || "Portfolio Showcase"}`;
+        formSub.textContent = `Places Cloudinary video directly into: ${placements.join(" · ") || "Portfolio Showcase"}`;
       }
       videoReqHint.textContent = "*";
-      statusEl.textContent = "";
+      setFormStatus("");
+      setUploadProgress(false);
+      setVideoPreview(null);
+      if (retryBtn) retryBtn.hidden = true;
       reelForm.hidden = false;
       reelForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
@@ -866,22 +944,27 @@
       document.getElementById("new-reel-category").value = vidObj.category;
       document.getElementById("new-reel-tools").value = vidObj.tools;
       document.getElementById("new-reel-desc").value = vidObj.desc;
+      if (sortOrderInput) sortOrderInput.value = Number.isFinite(Number(vidObj.sortOrder)) ? String(vidObj.sortOrder) : "";
       document.getElementById("new-reel-featured").checked = Boolean(vidObj.ref1Featured);
       formHeading.textContent = vidObj.slotId
         ? `EDIT SLOT REEL: ${vidObj.title}`
         : `EDIT EXTRA REEL: ${vidObj.title}`;
       if (formSub) {
         formSub.textContent = vidObj.slotId
-          ? "Update title, category, or upload a replacement video/cover for this slot."
-          : "Update metadata or replace video/cover for this extra reel.";
+          ? "Update title, description, order, or replace video/cover for this slot."
+          : "Update metadata, order, or replace video/cover for this extra reel.";
       }
       videoReqHint.textContent = "(OPTIONAL — LEAVE BLANK TO KEEP CURRENT)";
-      statusEl.textContent = "";
+      setFormStatus("");
+      setUploadProgress(false);
+      if (retryBtn) retryBtn.hidden = true;
+      setVideoPreview(vidObj.videoUrl || null, vidObj.videoUrl ? `Current video · ${vidObj.dur} · ${vidObj.res}` : "");
       reelForm.hidden = false;
       reelForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 
     newReelBtn.addEventListener("click", () => {
+      if (isUploading) return;
       if (reelForm.hidden || editIdInput.value || (slotIdInput && slotIdInput.value)) {
         openCreateExtraReelForm();
       } else {
@@ -890,48 +973,204 @@
     });
 
     cancelReelBtn.addEventListener("click", () => {
+      if (isUploading) return;
       reelForm.hidden = true;
       editIdInput.value = "";
       if (slotIdInput) slotIdInput.value = "";
       reelForm.reset();
-      statusEl.textContent = "";
+      setFormStatus("");
+      setUploadProgress(false);
+      setVideoPreview(null);
+      if (retryBtn) retryBtn.hidden = true;
     });
 
-    async function uploadMediaAsset(kind, fileOrBlob, mimeType, _fileName, tok) {
-      const isLocal = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
-      if (!isLocal && (fileOrBlob.size || 0) > 4 * 1024 * 1024) {
-        throw new Error(
-          `${kind === "video" ? "Video" : "Image"} exceeds Vercel's 4 MB serverless direct-to-PostgreSQL upload limit without external object storage. Please compress under 4 MB.`
-        );
-      }
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => {
+        if (!isUploading) {
+          reelForm.requestSubmit();
+        }
+      });
+    }
 
-      const blobRes = await fetch(`/api/upload-blob?kind=${encodeURIComponent(kind)}`, {
+    function makeUploadId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      return `cldupl-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    }
+
+    function sendXhrForm(url, formData, headers, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", url, true);
+        Object.entries(headers || {}).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+
+        if (xhr.upload && typeof onProgress === "function") {
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) onProgress(evt.loaded, evt.total);
+          };
+        }
+
+        xhr.onload = () => {
+          let parsed = {};
+          try {
+            parsed = JSON.parse(xhr.responseText || "{}");
+          } catch (_) {}
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve(parsed);
+          } else {
+            const msg =
+              (parsed.error && parsed.error.message) ||
+              parsed.detail ||
+              parsed.error ||
+              `Upload failed (HTTP ${xhr.status})`;
+            reject(new Error(msg));
+          }
+        };
+        xhr.onerror = () => reject(new Error("Network error while uploading. Please retry."));
+        xhr.onabort = () => reject(new Error("Upload was aborted."));
+        xhr.send(formData);
+      });
+    }
+
+    function sendXhrRaw(url, blob, headers, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", url, true);
+        Object.entries(headers || {}).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+
+        if (xhr.upload && typeof onProgress === "function") {
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) onProgress(evt.loaded, evt.total);
+          };
+        }
+
+        xhr.onload = () => {
+          let parsed = {};
+          try {
+            parsed = JSON.parse(xhr.responseText || "{}");
+          } catch (_) {}
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve(parsed);
+          } else {
+            reject(new Error(parsed.detail || parsed.error || `Local upload failed (HTTP ${xhr.status})`));
+          }
+        };
+        xhr.onerror = () => reject(new Error("Network error during upload."));
+        xhr.send(blob);
+      });
+    }
+
+    async function uploadChunkWithRetry(url, formData, headers, onProgress, maxRetries = 3) {
+      let attempt = 0;
+      while (attempt < maxRetries) {
+        attempt += 1;
+        try {
+          return await sendXhrForm(url, formData, headers, onProgress);
+        } catch (err) {
+          if (attempt >= maxRetries) throw err;
+          await new Promise((r) => setTimeout(r, 800 * attempt));
+        }
+      }
+    }
+
+    async function uploadMediaAsset(kind, fileOrBlob, mimeType, fileName, tok, onPctUpdate) {
+      setFormStatus(`Requesting secure ${kind} upload signature...`);
+      const sigRes = await fetch("/api/cloudinary/signature", {
         method: "POST",
         headers: {
-          "X-Admin-Token": tok,
-          "X-Mime-Type": mimeType
+          "Content-Type": "application/json",
+          "X-Admin-Token": tok
         },
-        body: fileOrBlob
+        body: JSON.stringify({ kind, mimeType, fileName })
       });
-
-      if (blobRes.status === 413) {
-        throw new Error("File exceeds Vercel's 4 MB serverless upload limit.");
-      }
-      if (!blobRes.ok) {
-        const err = await blobRes.json().catch(() => ({}));
-        throw new Error(err.detail || err.error || `${kind} upload failed`);
+      const sigData = await sigRes.json().catch(() => ({}));
+      if (!sigRes.ok) {
+        throw new Error(sigData.detail || sigData.error || "Could not obtain upload signature.");
       }
 
-      const blobJson = await blobRes.json();
-      return {
-        blobId: blobJson.blobId,
-        assetKey: blobJson.assetKey,
-        byteSize: blobJson.byteSize || fileOrBlob.size || 0
-      };
+      if (sigData.mode === "local_blob") {
+        const localRes = await sendXhrRaw(
+          `/api/upload-blob?kind=${encodeURIComponent(kind)}`,
+          fileOrBlob,
+          { "X-Admin-Token": tok, "X-Mime-Type": mimeType },
+          (loaded, total) => onPctUpdate && onPctUpdate((loaded / Math.max(1, total)) * 100)
+        );
+        return { mode: "local_blob", blobId: localRes.blobId, byteSize: localRes.byteSize || fileOrBlob.size || 0 };
+      }
+
+      if (sigData.mode !== "cloudinary") {
+        throw new Error("Unsupported upload mode returned by server.");
+      }
+
+      const totalSize = fileOrBlob.size || 0;
+      if (totalSize <= CHUNK_BYTES) {
+        const fd = new FormData();
+        fd.append("file", fileOrBlob, fileName || (kind === "video" ? "reel.mp4" : "cover.jpg"));
+        fd.append("api_key", sigData.apiKey);
+        fd.append("timestamp", String(sigData.timestamp));
+        fd.append("folder", sigData.folder);
+        fd.append("signature", sigData.signature);
+
+        const cldRes = await sendXhrForm(
+          sigData.uploadUrl,
+          fd,
+          {},
+          (loaded, total) => onPctUpdate && onPctUpdate((loaded / Math.max(1, total)) * 100)
+        );
+        if (!cldRes.secure_url || !cldRes.public_id || !cldRes.signature) {
+          throw new Error(`Cloudinary did not confirm ${kind} upload.`);
+        }
+        return { mode: "cloudinary", cld: cldRes };
+      }
+
+      // Large files (> 20 MB): Cloudinary chunked resumable upload (no 4 MB Vercel ceiling)
+      const uniqueUploadId = makeUploadId();
+      const totalChunks = Math.ceil(totalSize / CHUNK_BYTES);
+      let finalResponse = null;
+
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * CHUNK_BYTES;
+        const end = Math.min(start + CHUNK_BYTES, totalSize);
+        const chunkBlob = fileOrBlob.slice(start, end);
+        const contentRange = `bytes ${start}-${end - 1}/${totalSize}`;
+
+        const fd = new FormData();
+        fd.append("file", chunkBlob, fileName || "reel.mp4");
+        fd.append("api_key", sigData.apiKey);
+        fd.append("timestamp", String(sigData.timestamp));
+        fd.append("folder", sigData.folder);
+        fd.append("signature", sigData.signature);
+
+        setFormStatus(`Uploading ${kind} chunk ${i + 1}/${totalChunks}...`);
+        const resp = await uploadChunkWithRetry(
+          sigData.uploadUrl,
+          fd,
+          {
+            "X-Unique-Upload-Id": uniqueUploadId,
+            "Content-Range": contentRange
+          },
+          (loaded) => {
+            if (onPctUpdate) {
+              onPctUpdate(((start + loaded) / totalSize) * 100);
+            }
+          }
+        );
+        if (resp && resp.secure_url) {
+          finalResponse = resp;
+        }
+      }
+
+      if (!finalResponse || !finalResponse.secure_url || !finalResponse.public_id || !finalResponse.signature) {
+        throw new Error(`Chunked ${kind} upload finished without confirmation from Cloudinary.`);
+      }
+      return { mode: "cloudinary", cld: finalResponse };
     }
 
     reelForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (isUploading) return;
+
       const tok = getToken();
       if (!tok) {
         showAuthGate();
@@ -948,17 +1187,32 @@
       const tools = document.getElementById("new-reel-tools").value.trim() || "Premiere Pro · After Effects";
       const desc = document.getElementById("new-reel-desc").value.trim();
       const featured = document.getElementById("new-reel-featured").checked;
+      const rawOrder = sortOrderInput ? sortOrderInput.value.trim() : "";
+      const sortOrderVal = rawOrder !== "" && Number.isFinite(Number(rawOrder)) ? Number(rawOrder) : undefined;
 
       if (!title) {
-        statusEl.textContent = "Please enter a title.";
+        setFormStatus("Please enter a title.", true);
         return;
       }
       if (!editId && !videoFile) {
-        statusEl.textContent = "Please select a video file to upload.";
+        setFormStatus("Please select a video file to upload.", true);
         return;
       }
+      if (videoFile) {
+        const lowerName = (videoFile.name || "").toLowerCase();
+        const validMime = ["video/mp4", "video/quicktime", "video/webm"].includes(videoFile.type);
+        const validExt = /\.(mp4|mov|webm)$/i.test(lowerName);
+        if (!validMime && !validExt) {
+          setFormStatus("Unsupported video format. Please upload MP4, MOV, or WebM.", true);
+          return;
+        }
+      }
 
+      isUploading = true;
       submitBtn.disabled = true;
+      cancelReelBtn.disabled = true;
+      if (retryBtn) retryBtn.hidden = true;
+
       try {
         let videoUpload = null;
         let thumbUpload = null;
@@ -966,50 +1220,78 @@
         let resDim;
 
         if (videoFile) {
-          statusEl.textContent = "Inspecting video & generating cover...";
+          setUploadProgress(true, "Inspecting video...", 2);
+          setFormStatus("Inspecting video metadata...");
           const probed = await extractVideoMetadataAndCover(videoFile);
           dur = probed.dur;
           resDim = probed.res;
 
-          statusEl.textContent = "Uploading video...";
           videoUpload = await uploadMediaAsset(
             "video",
             videoFile,
             videoFile.type || "video/mp4",
             videoFile.name || "reel.mp4",
-            tok
+            tok,
+            (pct) => setUploadProgress(true, `Uploading video directly (${Math.round(pct)}%)`, Math.min(92, pct * 0.92))
           );
 
-          const coverToUpload = thumbFile || probed.coverBlob;
-          if (coverToUpload) {
-            statusEl.textContent = "Uploading cover...";
+          if (thumbFile || (videoUpload.mode === "local_blob" && probed.coverBlob)) {
+            const coverToUpload = thumbFile || probed.coverBlob;
             thumbUpload = await uploadMediaAsset(
               "thumbnail",
               coverToUpload,
               (thumbFile && thumbFile.type) || "image/jpeg",
               (thumbFile && thumbFile.name) || "cover.jpg",
-              tok
+              tok,
+              (pct) => setUploadProgress(true, "Uploading cover photo...", 92 + pct * 0.05)
             );
           }
         } else if (thumbFile) {
-          statusEl.textContent = "Uploading updated cover photo...";
+          setUploadProgress(true, "Uploading updated cover...", 10);
           thumbUpload = await uploadMediaAsset(
             "thumbnail",
             thumbFile,
             thumbFile.type || "image/jpeg",
             thumbFile.name || "cover.jpg",
-            tok
+            tok,
+            (pct) => setUploadProgress(true, "Uploading cover photo...", 10 + pct * 0.85)
           );
         }
 
-        statusEl.textContent = editId ? "Updating reel..." : "Saving new reel...";
+        setUploadProgress(true, "Processing & saving metadata...", 98);
+        setFormStatus(editId ? "Saving updates to Neon PostgreSQL..." : "Verifying upload & saving reel...");
 
-        const mediaFields = {
-          ...(videoUpload && videoUpload.blobId ? { videoBlobId: videoUpload.blobId } : {}),
-          ...(videoUpload && videoUpload.assetKey ? { videoAssetKey: videoUpload.assetKey, videoSize: videoUpload.byteSize } : {}),
-          ...(thumbUpload && thumbUpload.blobId ? { thumbBlobId: thumbUpload.blobId } : {}),
-          ...(thumbUpload && thumbUpload.assetKey ? { thumbAssetKey: thumbUpload.assetKey, thumbSize: thumbUpload.byteSize } : {})
-        };
+        const mediaFields = {};
+        if (videoUpload) {
+          if (videoUpload.mode === "local_blob") {
+            mediaFields.videoBlobId = videoUpload.blobId;
+          } else if (videoUpload.cld) {
+            const c = videoUpload.cld;
+            mediaFields.videoSecureUrl = c.secure_url;
+            mediaFields.videoPublicId = c.public_id;
+            mediaFields.videoVersion = c.version;
+            mediaFields.videoSignature = c.signature;
+            mediaFields.videoResourceType = c.resource_type || "video";
+            mediaFields.videoFormat = c.format || "mp4";
+            mediaFields.videoDuration = c.duration || 0;
+            mediaFields.videoWidth = c.width || 0;
+            mediaFields.videoHeight = c.height || 0;
+            mediaFields.videoBytes = c.bytes || 0;
+          }
+        }
+        if (thumbUpload) {
+          if (thumbUpload.mode === "local_blob") {
+            mediaFields.thumbBlobId = thumbUpload.blobId;
+          } else if (thumbUpload.cld) {
+            const ct = thumbUpload.cld;
+            mediaFields.thumbSecureUrl = ct.secure_url;
+            mediaFields.thumbPublicId = ct.public_id;
+            mediaFields.thumbVersion = ct.version;
+            mediaFields.thumbSignature = ct.signature;
+            mediaFields.thumbResourceType = ct.resource_type || "image";
+            mediaFields.thumbBytes = ct.bytes || 0;
+          }
+        }
 
         const encodedDesc = encodeSlotMeta(
           desc || `${title} — edited by Priyanshu Nishad.`,
@@ -1030,6 +1312,7 @@
               tools,
               desc: encodedDesc,
               ref1Featured: featured,
+              ...(sortOrderVal !== undefined ? { sortOrder: sortOrderVal } : {}),
               ...(dur ? { dur } : {}),
               ...(resDim ? { res: resDim } : {}),
               ...mediaFields
@@ -1039,9 +1322,6 @@
           if (!updRes.ok) throw new Error(updJson.detail || updJson.error || "Failed to update reel");
           const { reel } = updJson;
           reel.isUserAdded = true;
-          const bust = `?v=${Date.now()}`;
-          if (reel.videoUrl && !reel.videoUrl.includes("?")) reel.videoUrl += bust;
-          if (reel.thumbUrl && !reel.thumbUrl.includes("?")) reel.thumbUrl += bust;
           const nextUploaded = reels.filter((r) => Boolean(r.isUserAdded) && Boolean(r.videoUrl)).map((r) => (r.id === editId ? reel : r));
           mergeUploadedReels(nextUploaded);
         } else {
@@ -1055,8 +1335,9 @@
               title,
               series,
               category,
-              dur: dur || "00:30",
-              res: resDim || "1080×1920",
+              ...(dur ? { dur } : {}),
+              ...(resDim ? { res: resDim } : {}),
+              ...(sortOrderVal !== undefined ? { sortOrder: sortOrderVal } : {}),
               tools,
               desc: encodedDesc,
               ref1Featured: featured,
@@ -1064,26 +1345,64 @@
             })
           });
           const createJson = await createRes.json();
-          if (!createRes.ok) throw new Error(createJson.detail || createJson.error || "Failed to create reel");
+          if (!createRes.ok) throw new Error(createJson.detail || createJson.error || "Failed to save reel metadata");
           const { reel } = createJson;
           reel.isUserAdded = true;
           const nextUploaded = [reel, ...reels.filter((r) => Boolean(r.isUserAdded) && Boolean(r.videoUrl))];
           mergeUploadedReels(nextUploaded);
         }
 
+        setUploadProgress(true, "Saved cleanly!", 100);
+        setFormStatus("Upload & save completed!");
         refreshAllReelViews();
         renderAdminReelsList();
         reelForm.hidden = true;
         editIdInput.value = "";
         if (slotIdInput) slotIdInput.value = "";
         reelForm.reset();
-        statusEl.textContent = "";
+        setVideoPreview(null);
+        setUploadProgress(false);
+        setFormStatus("");
       } catch (err) {
-        statusEl.textContent = err.message || "Operation failed.";
+        setUploadProgress(false);
+        setFormStatus(err.message || "Upload failed. Check connection and click RETRY UPLOAD.", true);
+        if (retryBtn) retryBtn.hidden = false;
       } finally {
+        isUploading = false;
         submitBtn.disabled = false;
+        cancelReelBtn.disabled = false;
       }
     });
+
+    async function reorderExtraReel(idxA, idxB) {
+      const tok = getToken();
+      if (!tok) return;
+      const itemA = extraReels[idxA];
+      const itemB = extraReels[idxB];
+      if (!itemA || !itemB) return;
+
+      const orderA = Number(itemA.sortOrder ?? idxA);
+      const orderB = Number(itemB.sortOrder ?? idxB);
+      const nextOrderA = orderB === orderA ? (idxB > idxA ? orderA + 1 : orderA - 1) : orderB;
+      const nextOrderB = orderA;
+
+      await Promise.all([
+        fetch(`/api/reels/${encodeURIComponent(itemA.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-Admin-Token": tok },
+          body: JSON.stringify({ sortOrder: nextOrderA })
+        }),
+        fetch(`/api/reels/${encodeURIComponent(itemB.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-Admin-Token": tok },
+          body: JSON.stringify({ sortOrder: nextOrderB })
+        })
+      ]);
+
+      await loadReelsFromDB();
+      refreshAllReelViews();
+      renderAdminReelsList();
+    }
 
     async function deleteAdminReelById(reelId) {
       const tok = getToken();
@@ -1203,7 +1522,7 @@
         return;
       }
 
-      extraReels.forEach((r) => {
+      extraReels.forEach((r, idx) => {
         const row = document.createElement("div");
         row.className = "admin-reel-row is-filled-slot";
         const thumbMarkup = r.thumbUrl
@@ -1214,18 +1533,22 @@
           <div class="admin-reel-info">
             <div class="admin-slot-meta-row">
               <span class="admin-slot-badge is-extra">EXTRA REEL</span>
-              <span class="admin-slot-places">${r.ref1Featured ? "Home 3D + All Reels" : "All Reels"}</span>
+              <span class="admin-slot-places">${r.ref1Featured ? "Home 3D + All Reels" : "All Reels"} &middot; Order #${r.sortOrder ?? idx}</span>
             </div>
             <strong>${r.title}</strong>
             <span>${r.series} &middot; ${r.category} &middot; ${r.dur}</span>
           </div>
           <div class="admin-reel-actions">
+            <button type="button" class="admin-edit-btn admin-order-btn admin-up-btn" title="Move up" ${idx === 0 ? "disabled" : ""}>&#8593;</button>
+            <button type="button" class="admin-edit-btn admin-order-btn admin-down-btn" title="Move down" ${idx === extraReels.length - 1 ? "disabled" : ""}>&#8595;</button>
             <button type="button" class="admin-edit-btn">EDIT</button>
             <button type="button" class="vault-delete-btn">DELETE</button>
           </div>
         `;
 
-        row.querySelector(".admin-edit-btn").addEventListener("click", () => openEditReelForm(r));
+        row.querySelector(".admin-up-btn").addEventListener("click", () => reorderExtraReel(idx, idx - 1));
+        row.querySelector(".admin-down-btn").addEventListener("click", () => reorderExtraReel(idx, idx + 1));
+        row.querySelector(".admin-edit-btn:not(.admin-order-btn)").addEventListener("click", () => openEditReelForm(r));
         row.querySelector(".vault-delete-btn").addEventListener("click", () => deleteAdminReelById(r.id));
         adminReelsList.appendChild(row);
       });

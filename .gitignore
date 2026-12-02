@@ -3,6 +3,7 @@
 # =====================================
 database/
 .backups/
+Upload_15_Reels/
 *.db
 *.db-wal
 *.db-shm

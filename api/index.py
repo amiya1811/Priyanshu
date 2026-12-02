@@ -1,15 +1,19 @@
 """
 Priyanshu Nishad Portfolio — Vercel Serverless Python Backend (FastAPI)
-- Production: Neon PostgreSQL (DATABASE_URL) with BYTEA storage for non-video assets & small direct uploads
-- Local Fallback: SQLite database/portfolio.db (when DATABASE_URL is unset)
+- Production: Neon PostgreSQL (DATABASE_URL) + Cloudinary Signed Direct Browser Uploads
+- Local Fallback: SQLite database/portfolio.db (disabled in Vercel production)
 """
 
 import hashlib
 import hmac
+import json
 import os
 import re
 import sqlite3
+import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -22,7 +26,6 @@ from fastapi.staticfiles import StaticFiles
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SQLITE_DB_PATH = os.path.join(BASE_DIR, "database", "portfolio.db")
 CHUNK_SIZE = 262144
-MAX_PG_BLOB_BYTES = 4 * 1024 * 1024  # Safe cap under Vercel's 4.5 MB serverless request/response limit
 
 app = FastAPI(title="Priyanshu Nishad Portfolio API", docs_url=None, redoc_url=None)
 
@@ -56,7 +59,123 @@ def get_database_url() -> str:
 
 
 def is_postgres_mode() -> bool:
+    if os.environ.get("VERCEL") == "1" and not get_database_url():
+        raise HTTPException(
+            status_code=503,
+            detail="DATABASE_URL is missing. SQLite fallback is disabled on Vercel production.",
+        )
     return bool(get_database_url())
+
+
+def get_cloudinary_config() -> Optional[dict]:
+    cloud_name = os.environ.get("CLOUDINARY_CLOUD_NAME", "").strip().strip('"').strip("'")
+    api_key = os.environ.get("CLOUDINARY_API_KEY", "").strip().strip('"').strip("'")
+    api_secret = os.environ.get("CLOUDINARY_API_SECRET", "").strip().strip('"').strip("'")
+    if cloud_name and api_key and api_secret:
+        return {
+            "cloud_name": cloud_name,
+            "api_key": api_key,
+            "api_secret": api_secret,
+        }
+    return None
+
+
+def require_cloudinary_config() -> dict:
+    cfg = get_cloudinary_config()
+    if not cfg:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, "
+                "CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in environment variables."
+            ),
+        )
+    return cfg
+
+
+def _cloudinary_sign(params: dict, api_secret: str) -> str:
+    """Compute official Cloudinary SHA-1 parameter signature."""
+    pairs = [
+        f"{k}={v}"
+        for k, v in sorted(params.items())
+        if v is not None and v != "" and k not in {"file", "api_key", "resource_type", "cloud_name"}
+    ]
+    payload = "&".join(pairs) + api_secret
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+def _cloudinary_verify_upload_signature(
+    public_id: str,
+    version: str,
+    received_signature: str,
+    api_secret: str,
+) -> bool:
+    """Cryptographically verify that upload metadata originated from Cloudinary."""
+    if not public_id or not version or not received_signature:
+        return False
+    expected = _cloudinary_sign({"public_id": public_id, "version": str(version)}, api_secret)
+    return hmac.compare_digest(expected, str(received_signature).strip().lower())
+
+
+def _cloudinary_auto_thumb_url(cloud_name: str, public_id: str) -> str:
+    if not cloud_name or not public_id:
+        return ""
+    safe_pid = urllib.parse.quote(public_id.lstrip("/"), safe="/-_.~")
+    return f"https://res.cloudinary.com/{cloud_name}/video/upload/so_1,f_jpg,q_auto/{safe_pid}.jpg"
+
+
+def _cloudinary_destroy(public_id: str, resource_type: str = "video") -> bool:
+    cfg = get_cloudinary_config()
+    if not cfg or not public_id:
+        return False
+    res_type = resource_type if resource_type in {"video", "image", "raw"} else "video"
+    ts = str(int(time.time()))
+    sig = _cloudinary_sign({"public_id": public_id, "timestamp": ts}, cfg["api_secret"])
+    body = urllib.parse.urlencode(
+        {
+            "public_id": public_id,
+            "timestamp": ts,
+            "api_key": cfg["api_key"],
+            "signature": sig,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.cloudinary.com/v1_1/{cfg['cloud_name']}/{res_type}/destroy",
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+            return data.get("result") in {"ok", "not found"}
+    except Exception:
+        return False
+
+
+def _cloudinary_destroy_if_unreferenced(
+    conn, exclude_reel_id: str, public_id: str, resource_type: str = "video"
+) -> bool:
+    if not public_id:
+        return False
+    ref_cnt = conn.execute(
+        """
+        SELECT COUNT(*) AS c
+        FROM reels
+        WHERE id <> %s AND (cloudinary_public_id = %s OR thumb_public_id = %s)
+        """,
+        (exclude_reel_id, public_id, public_id),
+    ).fetchone()["c"]
+    if ref_cnt > 0:
+        return False
+    return _cloudinary_destroy(public_id, resource_type=resource_type)
+
+
+def _format_duration_mmss(seconds: float) -> str:
+    if not seconds or seconds <= 0:
+        return "00:30"
+    total = int(round(seconds))
+    return f"{total // 60:02d}:{total % 60:02d}"
 
 
 def hash_password(password: str, salt_hex: str) -> str:
@@ -103,6 +222,8 @@ def pg_connect():
     from psycopg.rows import dict_row
 
     db_url = get_database_url()
+    if not db_url:
+        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured.")
     try:
         return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=10)
     except Exception as exc:
@@ -110,6 +231,11 @@ def pg_connect():
 
 
 def sqlite_connect(readonly: bool = True):
+    if os.environ.get("VERCEL") == "1":
+        raise HTTPException(
+            status_code=503,
+            detail="DATABASE_URL is required in Vercel production (SQLite fallback disabled).",
+        )
     if not os.path.exists(SQLITE_DB_PATH):
         raise HTTPException(status_code=503, detail="Local SQLite database not found and DATABASE_URL is unset.")
     if readonly:
@@ -123,6 +249,15 @@ def sqlite_connect(readonly: bool = True):
     return conn
 
 
+REEL_PG_SELECT_COLS = """
+    id, title, series, category, dur, res, tools, description,
+    ref1_featured, sort_order, is_user_added, created_at,
+    video_url, thumb_url, video_size, thumb_size,
+    cloudinary_public_id, thumb_public_id, resource_type, format,
+    duration_sec, width, height
+"""
+
+
 def serialize_reel(row: dict, pg_mode: bool = False) -> dict:
     rid = row["id"]
     if pg_mode:
@@ -131,6 +266,9 @@ def serialize_reel(row: dict, pg_mode: bool = False) -> dict:
     else:
         video_url = (row.get("video_url") or "").strip() or f"/media/video/{urllib.parse.quote(rid)}"
         thumb_url = (row.get("thumb_url") or "").strip() or f"/media/thumb/{urllib.parse.quote(rid)}"
+
+    created_val = row.get("created_at")
+    created_iso = created_val.isoformat() if hasattr(created_val, "isoformat") else str(created_val or "")
 
     return {
         "id": rid,
@@ -142,10 +280,19 @@ def serialize_reel(row: dict, pg_mode: bool = False) -> dict:
         "tools": row["tools"],
         "desc": row["description"],
         "ref1Featured": bool(row["ref1_featured"]),
+        "sortOrder": int(row.get("sort_order") or 0),
         "isUserAdded": bool(row["is_user_added"]),
         "hasVideo": bool(video_url),
         "videoUrl": video_url,
         "thumbUrl": thumb_url,
+        "publicId": (row.get("cloudinary_public_id") or "").strip(),
+        "thumbPublicId": (row.get("thumb_public_id") or "").strip(),
+        "resourceType": (row.get("resource_type") or "").strip(),
+        "format": (row.get("format") or "").strip(),
+        "durationSec": float(row.get("duration_sec") or 0),
+        "width": int(row.get("width") or 0),
+        "height": int(row.get("height") or 0),
+        "createdAt": created_iso,
     }
 
 
@@ -188,7 +335,8 @@ def health_check():
         return {
             "status": "ok",
             "database": "postgresql",
-            "mediaStorage": "postgres_bytea",
+            "mediaStorage": "cloudinary" if get_cloudinary_config() else "cloudinary_unconfigured",
+            "cloudinaryConfigured": bool(get_cloudinary_config()),
             "reelsCount": cnt,
             "assetsCount": assets_cnt,
         }
@@ -210,9 +358,8 @@ def get_reels():
     if is_postgres_mode():
         with pg_connect() as conn:
             rows = conn.execute(
-                """
-                SELECT id, title, series, category, dur, res, tools, description,
-                       ref1_featured, sort_order, is_user_added, video_url, thumb_url
+                f"""
+                SELECT {REEL_PG_SELECT_COLS}
                 FROM reels
                 ORDER BY is_user_added DESC, sort_order ASC, created_at DESC
                 """
@@ -226,7 +373,7 @@ def get_reels():
         rows = conn.execute(
             """
             SELECT id, title, series, category, dur, res, tools, description,
-                   ref1_featured, sort_order, is_user_added
+                   ref1_featured, sort_order, is_user_added, created_at
             FROM reels
             ORDER BY is_user_added DESC, sort_order ASC, created_at DESC
             """
@@ -618,25 +765,54 @@ def delete_message(msg_id: int, x_admin_token: Optional[str] = Header(default=No
 
 
 # ==============================================================================
-# MEDIA UPLOAD (NEON POSTGRESQL BYTEA FOR PRODUCTION, BLOB FOR LOCAL SQLITE)
-# Note: Vercel Serverless Functions limit request bodies to 4.5 MB.
+# MEDIA UPLOAD (SIGNED DIRECT CLOUDINARY UPLOAD FOR PROD, BLOB FOR LOCAL SQLITE)
 # ==============================================================================
 
-@app.post("/api/admin/presign-upload")
-async def presign_upload(request: Request, x_admin_token: Optional[str] = Header(default=None)):
+async def _issue_upload_signature(request: Request, x_admin_token: Optional[str]):
     require_admin(x_admin_token)
     try:
         payload = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON.")
 
-    kind = str(payload.get("kind", "video"))
+    kind = str(payload.get("kind", "video")).strip().lower()
     if kind not in {"video", "thumbnail"}:
-        raise HTTPException(status_code=400, detail="Invalid upload kind.")
+        raise HTTPException(status_code=400, detail="Invalid upload kind. Must be 'video' or 'thumbnail'.")
 
-    if is_postgres_mode():
-        return {"mode": "direct_blob", "maxUploadBytes": MAX_PG_BLOB_BYTES}
-    return {"mode": "local_blob"}
+    if not is_postgres_mode():
+        return {"mode": "local_blob", "kind": kind}
+
+    cfg = require_cloudinary_config()
+    resource_type = "video" if kind == "video" else "image"
+    folder = "priyanshu-portfolio/videos" if kind == "video" else "priyanshu-portfolio/thumbnails"
+    timestamp = int(time.time())
+    signed_params = {
+        "folder": folder,
+        "timestamp": str(timestamp),
+    }
+    signature = _cloudinary_sign(signed_params, cfg["api_secret"])
+
+    return {
+        "mode": "cloudinary",
+        "kind": kind,
+        "cloudName": cfg["cloud_name"],
+        "apiKey": cfg["api_key"],
+        "timestamp": timestamp,
+        "folder": folder,
+        "resourceType": resource_type,
+        "uploadUrl": f"https://api.cloudinary.com/v1_1/{cfg['cloud_name']}/{resource_type}/upload",
+        "signature": signature,
+    }
+
+
+@app.post("/api/cloudinary/signature")
+async def cloudinary_signature(request: Request, x_admin_token: Optional[str] = Header(default=None)):
+    return await _issue_upload_signature(request, x_admin_token)
+
+
+@app.post("/api/admin/presign-upload")
+async def presign_upload(request: Request, x_admin_token: Optional[str] = Header(default=None)):
+    return await _issue_upload_signature(request, x_admin_token)
 
 
 @app.post("/api/upload-blob", status_code=201)
@@ -647,6 +823,11 @@ async def upload_blob(
     x_mime_type: Optional[str] = Header(default=None),
 ):
     require_admin(x_admin_token)
+    if is_postgres_mode():
+        raise HTTPException(
+            status_code=400,
+            detail="Binary media uploads through serverless functions are disabled in production. Upload directly to Cloudinary via /api/cloudinary/signature.",
+        )
     if kind not in {"video", "thumbnail"}:
         raise HTTPException(status_code=400, detail="Invalid blob kind.")
 
@@ -656,24 +837,6 @@ async def upload_blob(
 
     mime_type = x_mime_type or ("video/mp4" if kind == "video" else "image/jpeg")
     temp_key = f"pending:{kind}:{uuid.uuid4().hex}"
-
-    if is_postgres_mode():
-        if len(raw) > MAX_PG_BLOB_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail="File exceeds Vercel's 4 MB direct-to-PostgreSQL serverless upload limit.",
-            )
-        digest = hashlib.sha256(raw).hexdigest()
-        with pg_connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO site_assets (key, kind, mime_type, byte_size, object_key, public_url, sha256, data)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (temp_key, kind, mime_type, len(raw), "", "", digest, raw),
-            )
-            conn.commit()
-        return {"assetKey": temp_key, "byteSize": len(raw)}
 
     conn = sqlite_connect(readonly=False)
     try:
@@ -688,8 +851,37 @@ async def upload_blob(
 
 
 # ==============================================================================
-# REEL CRUD (NEON POSTGRESQL OR LOCAL SQLITE)
+# REEL CRUD (NEON POSTGRESQL + CLOUDINARY METADATA OR LOCAL SQLITE)
 # ==============================================================================
+
+def _validate_cloudinary_media(
+    cfg: dict,
+    *,
+    secure_url: str,
+    public_id: str,
+    version: str,
+    signature: str,
+    resource_type: str,
+    expected_resource_type: str,
+    label: str,
+) -> tuple[str, str, str]:
+    url = (secure_url or "").strip()
+    pid = (public_id or "").strip()
+    ver = str(version or "").strip()
+    sig = (signature or "").strip()
+    rtype = (resource_type or "").strip().lower()
+
+    allowed_prefix = f"https://res.cloudinary.com/{cfg['cloud_name']}/"
+    if not url.startswith(allowed_prefix):
+        raise HTTPException(status_code=400, detail=f"Invalid Cloudinary {label} secure URL.")
+    if not pid:
+        raise HTTPException(status_code=400, detail=f"Missing Cloudinary {label} public_id.")
+    if rtype != expected_resource_type:
+        raise HTTPException(status_code=400, detail=f"Invalid Cloudinary {label} resource type.")
+    if not _cloudinary_verify_upload_signature(pid, ver, sig, cfg["api_secret"]):
+        raise HTTPException(status_code=400, detail=f"Cloudinary {label} upload signature verification failed.")
+    return (url, pid, rtype)
+
 
 @app.post("/api/reels", status_code=201)
 async def create_reel(request: Request, x_admin_token: Optional[str] = Header(default=None)):
@@ -702,8 +894,8 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
     title = str(payload.get("title", "")).strip()
     series = str(payload.get("series", "Personal Project")).strip() or "Personal Project"
     category = str(payload.get("category", "Reels & Shorts")).strip() or "Reels & Shorts"
-    dur = str(payload.get("dur", "00:30")).strip() or "00:30"
-    res = str(payload.get("res", "1080×1920")).strip() or "1080×1920"
+    dur = str(payload.get("dur", "")).strip()
+    res = str(payload.get("res", "")).strip()
     tools = str(payload.get("tools", "Premiere Pro · After Effects")).strip() or "Premiere Pro"
     desc = str(payload.get("desc", "")).strip() or f"{title} — custom portfolio edit by Priyanshu Nishad."
     ref1_featured = bool(payload.get("ref1Featured", True))
@@ -715,62 +907,92 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
     now_iso = datetime.now(timezone.utc).isoformat()
 
     if is_postgres_mode():
-        video_asset_key = str(payload.get("videoAssetKey") or payload.get("videoKey") or "").strip()
-        thumb_asset_key = str(payload.get("thumbAssetKey") or payload.get("thumbKey") or "").strip()
-        ext_video_url = str(payload.get("videoUrl", "")).strip()
-        ext_thumb_url = str(payload.get("thumbUrl", "")).strip()
-        video_size = int(payload.get("videoSize") or 0)
-        thumb_size = int(payload.get("thumbSize") or 0)
+        cfg = require_cloudinary_config()
+        v_url_in = str(payload.get("videoSecureUrl") or payload.get("videoUrl") or "").strip()
+        v_pid_in = str(payload.get("videoPublicId") or payload.get("videoKey") or "").strip()
+        v_ver_in = str(payload.get("videoVersion") or "").strip()
+        v_sig_in = str(payload.get("videoSignature") or "").strip()
+        v_rtype_in = str(payload.get("videoResourceType") or "video").strip()
+        v_format = str(payload.get("videoFormat") or "mp4").strip().lower()
+        duration_sec = float(payload.get("videoDuration") or 0)
+        width = int(payload.get("videoWidth") or 0)
+        height = int(payload.get("videoHeight") or 0)
+        video_size = int(payload.get("videoBytes") or payload.get("videoSize") or 0)
 
-        if not video_asset_key and not ext_video_url:
-            raise HTTPException(status_code=400, detail="Missing uploaded videoAssetKey or videoUrl.")
+        video_url, video_pid, resource_type = _validate_cloudinary_media(
+            cfg,
+            secure_url=v_url_in,
+            public_id=v_pid_in,
+            version=v_ver_in,
+            signature=v_sig_in,
+            resource_type=v_rtype_in,
+            expected_resource_type="video",
+            label="video",
+        )
 
-        final_v_key = f"video:{reel_id}" if video_asset_key else ""
-        final_v_url = f"/media/video/{urllib.parse.quote(reel_id)}" if video_asset_key else ext_video_url
-        final_t_key = f"thumb:{reel_id}" if thumb_asset_key else ""
-        final_t_url = f"/media/thumb/{urllib.parse.quote(reel_id)}" if thumb_asset_key else ext_thumb_url
+        t_url_in = str(payload.get("thumbSecureUrl") or payload.get("thumbUrl") or "").strip()
+        t_pid_in = str(payload.get("thumbPublicId") or payload.get("thumbKey") or "").strip()
+        t_ver_in = str(payload.get("thumbVersion") or "").strip()
+        t_sig_in = str(payload.get("thumbSignature") or "").strip()
+        thumb_size = int(payload.get("thumbBytes") or payload.get("thumbSize") or 0)
+
+        if t_pid_in and t_url_in:
+            thumb_url, thumb_pid, _ = _validate_cloudinary_media(
+                cfg,
+                secure_url=t_url_in,
+                public_id=t_pid_in,
+                version=t_ver_in,
+                signature=t_sig_in,
+                resource_type=str(payload.get("thumbResourceType") or "image"),
+                expected_resource_type="image",
+                label="thumbnail",
+            )
+        else:
+            thumb_pid = ""
+            thumb_url = _cloudinary_auto_thumb_url(cfg["cloud_name"], video_pid)
+
+        final_dur = dur or _format_duration_mmss(duration_sec)
+        final_res = res or (f"{width}×{height}" if width and height else "1080×1920")
 
         with pg_connect() as conn:
-            if video_asset_key:
-                v_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (video_asset_key,)).fetchone()
-                if not v_row:
-                    raise HTTPException(status_code=400, detail="Uploaded video asset not found in database.")
-                video_size = int(v_row["byte_size"])
-                conn.execute(
-                    "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
-                    (final_v_key, final_v_url, video_asset_key),
-                )
-
-            if thumb_asset_key:
-                t_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (thumb_asset_key,)).fetchone()
-                if t_row:
-                    thumb_size = int(t_row["byte_size"])
-                    conn.execute(
-                        "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
-                        (final_t_key, final_t_url, thumb_asset_key),
-                    )
-                else:
-                    final_t_key, final_t_url = "", ""
+            if payload.get("sortOrder") is not None and str(payload.get("sortOrder")).strip() != "":
+                sort_order = int(payload["sortOrder"])
+            else:
+                min_row = conn.execute(
+                    "SELECT COALESCE(MIN(sort_order), 0) AS m FROM reels WHERE is_user_added = TRUE"
+                ).fetchone()
+                sort_order = int(min_row["m"]) - 1 if min_row else -1
 
             row = conn.execute(
-                """
+                f"""
                 INSERT INTO reels (
                     id, title, series, category, dur, res, tools, description,
                     ref1_featured, sort_order, is_user_added, created_at,
-                    video_key, thumb_key, video_url, thumb_url, video_size, thumb_size
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, -1, TRUE, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING id, title, series, category, dur, res, tools, description,
-                          ref1_featured, sort_order, is_user_added, video_url, thumb_url
+                    video_key, thumb_key, video_url, thumb_url, video_size, thumb_size,
+                    cloudinary_public_id, thumb_public_id, resource_type, format,
+                    duration_sec, width, height
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, TRUE, %s,
+                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s
+                )
+                RETURNING {REEL_PG_SELECT_COLS}
                 """,
                 (
-                    reel_id, title, series, category, dur, res, tools, desc,
-                    ref1_featured, now_iso,
-                    final_v_key, final_t_key, final_v_url, final_t_url, video_size, thumb_size,
+                    reel_id, title, series, category, final_dur, final_res, tools, desc,
+                    ref1_featured, sort_order, now_iso,
+                    video_pid, thumb_pid, video_url, thumb_url, video_size, thumb_size,
+                    video_pid, thumb_pid, resource_type, v_format,
+                    duration_sec, width, height,
                 ),
             ).fetchone()
             conn.commit()
             return {"reel": serialize_reel(dict(row), pg_mode=True)}
 
+    dur = dur or "00:30"
+    res = res or "1080×1920"
     video_blob_id = int(payload.get("videoBlobId") or 0)
     thumb_blob_id = int(payload.get("thumbBlobId") or 0)
     if video_blob_id <= 0 or thumb_blob_id <= 0:
@@ -778,6 +1000,7 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
 
     conn = sqlite_connect(readonly=False)
     try:
+        sort_order = int(payload["sortOrder"]) if payload.get("sortOrder") is not None and str(payload.get("sortOrder")).strip() != "" else -1
         conn.execute("UPDATE media_blobs SET key = ? WHERE id = ?", (f"video:{reel_id}", video_blob_id))
         conn.execute("UPDATE media_blobs SET key = ? WHERE id = ?", (f"thumb:{reel_id}", thumb_blob_id))
         conn.execute(
@@ -785,18 +1008,18 @@ async def create_reel(request: Request, x_admin_token: Optional[str] = Header(de
             INSERT INTO reels (
                 id, title, series, category, dur, res, tools, description,
                 ref1_featured, sort_order, is_user_added, created_at, video_blob_id, thumb_blob_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, -1, 1, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
             """,
             (
                 reel_id, title, series, category, dur, res, tools, desc,
-                1 if ref1_featured else 0, now_iso, video_blob_id, thumb_blob_id,
+                1 if ref1_featured else 0, sort_order, now_iso, video_blob_id, thumb_blob_id,
             ),
         )
         conn.commit()
         row = conn.execute(
             """
             SELECT id, title, series, category, dur, res, tools, description,
-                   ref1_featured, sort_order, is_user_added
+                   ref1_featured, sort_order, is_user_added, created_at
             FROM reels WHERE id = ?
             """,
             (reel_id,),
@@ -828,61 +1051,115 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
             dur = str(payload.get("dur", existing["dur"])).strip() or existing["dur"]
             res = str(payload.get("res", existing["res"])).strip() or existing["res"]
             ref1_featured = bool(payload.get("ref1Featured", existing["ref1_featured"]))
+            sort_order = (
+                int(payload["sortOrder"])
+                if payload.get("sortOrder") is not None and str(payload.get("sortOrder")).strip() != ""
+                else int(existing.get("sort_order") or 0)
+            )
 
-            new_v_asset = str(payload.get("videoAssetKey") or "").strip()
-            new_t_asset = str(payload.get("thumbAssetKey") or "").strip()
-
-            final_v_key, final_v_url = existing["video_key"], existing["video_url"]
+            final_v_key = existing["video_key"]
+            final_v_url = existing["video_url"]
+            final_v_pid = existing.get("cloudinary_public_id") or ""
+            final_rtype = existing.get("resource_type") or ""
+            final_fmt = existing.get("format") or ""
+            final_dsec = float(existing.get("duration_sec") or 0)
+            final_w = int(existing.get("width") or 0)
+            final_h = int(existing.get("height") or 0)
             new_v_size = int(existing["video_size"] or 0)
-            if new_v_asset:
-                v_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (new_v_asset,)).fetchone()
-                if not v_row:
-                    raise HTTPException(status_code=400, detail="Replacement video asset not found.")
-                new_v_size = int(v_row["byte_size"])
-                final_v_key = f"video:{reel_id}"
-                final_v_url = f"/media/video/{urllib.parse.quote(reel_id)}"
-                if existing["video_key"]:
-                    conn.execute("DELETE FROM site_assets WHERE key = %s", (final_v_key,))
-                conn.execute(
-                    "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
-                    (final_v_key, final_v_url, new_v_asset),
-                )
 
-            final_t_key, final_t_url = existing["thumb_key"], existing["thumb_url"]
+            final_t_key = existing["thumb_key"]
+            final_t_url = existing["thumb_url"]
+            final_t_pid = existing.get("thumb_public_id") or ""
             new_t_size = int(existing["thumb_size"] or 0)
-            if new_t_asset:
-                t_row = conn.execute("SELECT byte_size FROM site_assets WHERE key = %s", (new_t_asset,)).fetchone()
-                if not t_row:
-                    raise HTTPException(status_code=400, detail="Replacement thumbnail asset not found.")
-                new_t_size = int(t_row["byte_size"])
-                final_t_key = f"thumb:{reel_id}"
-                final_t_url = f"/media/thumb/{urllib.parse.quote(reel_id)}"
-                if existing["thumb_key"]:
-                    conn.execute("DELETE FROM site_assets WHERE key = %s", (final_t_key,))
-                conn.execute(
-                    "UPDATE site_assets SET key = %s, public_url = %s WHERE key = %s",
-                    (final_t_key, final_t_url, new_t_asset),
+
+            old_video_pid_to_cleanup = ""
+            old_thumb_pid_to_cleanup = ""
+
+            v_url_in = str(payload.get("videoSecureUrl") or payload.get("videoUrl") or "").strip()
+            v_pid_in = str(payload.get("videoPublicId") or "").strip()
+            if v_pid_in and v_url_in:
+                cfg = require_cloudinary_config()
+                v_url_ok, v_pid_ok, v_rtype_ok = _validate_cloudinary_media(
+                    cfg,
+                    secure_url=v_url_in,
+                    public_id=v_pid_in,
+                    version=str(payload.get("videoVersion") or ""),
+                    signature=str(payload.get("videoSignature") or ""),
+                    resource_type=str(payload.get("videoResourceType") or "video"),
+                    expected_resource_type="video",
+                    label="video",
                 )
+                if final_v_pid and final_v_pid != v_pid_ok:
+                    old_video_pid_to_cleanup = final_v_pid
+                final_v_url = v_url_ok
+                final_v_pid = v_pid_ok
+                final_v_key = v_pid_ok
+                final_rtype = v_rtype_ok
+                final_fmt = str(payload.get("videoFormat") or final_fmt or "mp4").strip().lower()
+                final_dsec = float(payload.get("videoDuration") or final_dsec or 0)
+                final_w = int(payload.get("videoWidth") or final_w or 0)
+                final_h = int(payload.get("videoHeight") or final_h or 0)
+                new_v_size = int(payload.get("videoBytes") or payload.get("videoSize") or new_v_size or 0)
+                if not payload.get("dur") and final_dsec > 0:
+                    dur = _format_duration_mmss(final_dsec)
+                if not payload.get("res") and final_w and final_h:
+                    res = f"{final_w}×{final_h}"
+
+                # Refresh auto thumbnail if no custom thumbnail is being kept or uploaded
+                if not final_t_pid and not str(payload.get("thumbPublicId") or "").strip():
+                    final_t_url = _cloudinary_auto_thumb_url(cfg["cloud_name"], v_pid_ok)
+
+            t_url_in = str(payload.get("thumbSecureUrl") or payload.get("thumbUrl") or "").strip()
+            t_pid_in = str(payload.get("thumbPublicId") or "").strip()
+            if t_pid_in and t_url_in:
+                cfg = require_cloudinary_config()
+                t_url_ok, t_pid_ok, _ = _validate_cloudinary_media(
+                    cfg,
+                    secure_url=t_url_in,
+                    public_id=t_pid_in,
+                    version=str(payload.get("thumbVersion") or ""),
+                    signature=str(payload.get("thumbSignature") or ""),
+                    resource_type=str(payload.get("thumbResourceType") or "image"),
+                    expected_resource_type="image",
+                    label="thumbnail",
+                )
+                if final_t_pid and final_t_pid != t_pid_ok:
+                    old_thumb_pid_to_cleanup = final_t_pid
+                final_t_url = t_url_ok
+                final_t_pid = t_pid_ok
+                final_t_key = t_pid_ok
+                new_t_size = int(payload.get("thumbBytes") or payload.get("thumbSize") or new_t_size or 0)
 
             row = conn.execute(
-                """
+                f"""
                 UPDATE reels
                 SET title = %s, series = %s, category = %s, dur = %s, res = %s, tools = %s,
-                    description = %s, ref1_featured = %s,
+                    description = %s, ref1_featured = %s, sort_order = %s,
                     video_key = %s, video_url = %s, video_size = %s,
-                    thumb_key = %s, thumb_url = %s, thumb_size = %s
+                    thumb_key = %s, thumb_url = %s, thumb_size = %s,
+                    cloudinary_public_id = %s, thumb_public_id = %s,
+                    resource_type = %s, format = %s, duration_sec = %s, width = %s, height = %s
                 WHERE id = %s
-                RETURNING id, title, series, category, dur, res, tools, description,
-                          ref1_featured, sort_order, is_user_added, video_url, thumb_url
+                RETURNING {REEL_PG_SELECT_COLS}
                 """,
                 (
-                    title, series, category, dur, res, tools, desc, ref1_featured,
+                    title, series, category, dur, res, tools,
+                    desc, ref1_featured, sort_order,
                     final_v_key, final_v_url, new_v_size,
                     final_t_key, final_t_url, new_t_size,
+                    final_v_pid, final_t_pid,
+                    final_rtype, final_fmt, final_dsec, final_w, final_h,
                     reel_id,
                 ),
             ).fetchone()
             conn.commit()
+
+            # Cleanup replaced Cloudinary assets only AFTER PostgreSQL commits cleanly and only if unreferenced
+            if old_video_pid_to_cleanup:
+                _cloudinary_destroy_if_unreferenced(conn, reel_id, old_video_pid_to_cleanup, resource_type="video")
+            if old_thumb_pid_to_cleanup:
+                _cloudinary_destroy_if_unreferenced(conn, reel_id, old_thumb_pid_to_cleanup, resource_type="image")
+
             return {"reel": serialize_reel(dict(row), pg_mode=True)}
 
     conn = sqlite_connect(readonly=False)
@@ -899,6 +1176,11 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
         dur = str(payload.get("dur", existing["dur"])).strip() or existing["dur"]
         res = str(payload.get("res", existing["res"])).strip() or existing["res"]
         ref1_featured = 1 if payload.get("ref1Featured", bool(existing["ref1_featured"])) else 0
+        sort_order = (
+            int(payload["sortOrder"])
+            if payload.get("sortOrder") is not None and str(payload.get("sortOrder")).strip() != ""
+            else int(existing["sort_order"] or 0)
+        )
 
         old_v_id, old_t_id = existing["video_blob_id"], existing["thumb_blob_id"]
         new_v_id = int(payload.get("videoBlobId") or 0)
@@ -922,10 +1204,10 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
             """
             UPDATE reels
             SET title = ?, series = ?, category = ?, dur = ?, res = ?, tools = ?,
-                description = ?, ref1_featured = ?, video_blob_id = ?, thumb_blob_id = ?
+                description = ?, ref1_featured = ?, sort_order = ?, video_blob_id = ?, thumb_blob_id = ?
             WHERE id = ?
             """,
-            (title, series, category, dur, res, tools, desc, ref1_featured, final_v_id, final_t_id, reel_id),
+            (title, series, category, dur, res, tools, desc, ref1_featured, sort_order, final_v_id, final_t_id, reel_id),
         )
         for bid in blobs_to_delete:
             conn.execute("DELETE FROM media_blobs WHERE id = ?", (bid,))
@@ -934,7 +1216,7 @@ async def update_reel(reel_id: str, request: Request, x_admin_token: Optional[st
         row = conn.execute(
             """
             SELECT id, title, series, category, dur, res, tools, description,
-                   ref1_featured, sort_order, is_user_added
+                   ref1_featured, sort_order, is_user_added, created_at
             FROM reels WHERE id = ?
             """,
             (reel_id,),
@@ -952,14 +1234,28 @@ def delete_reel(reel_id: str, x_admin_token: Optional[str] = Header(default=None
             total = conn.execute("SELECT COUNT(*) AS c FROM reels").fetchone()["c"]
             if total <= 1:
                 raise HTTPException(status_code=400, detail="At least one reel must remain in the portfolio.")
-            row = conn.execute("SELECT video_key, thumb_key FROM reels WHERE id = %s", (reel_id,)).fetchone()
+            row = conn.execute(
+                "SELECT video_key, thumb_key, cloudinary_public_id, thumb_public_id, resource_type FROM reels WHERE id = %s",
+                (reel_id,),
+            ).fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="Reel not found.")
+
+            v_pid = (row.get("cloudinary_public_id") or "").strip()
+            t_pid = (row.get("thumb_public_id") or "").strip()
+            v_rtype = (row.get("resource_type") or "video").strip() or "video"
+
             conn.execute("DELETE FROM reels WHERE id = %s", (reel_id,))
             keys_to_drop = [k for k in (row["video_key"], row["thumb_key"]) if k]
             if keys_to_drop:
                 conn.execute("DELETE FROM site_assets WHERE key = ANY(%s)", (keys_to_drop,))
             conn.commit()
+
+            if v_pid:
+                _cloudinary_destroy_if_unreferenced(conn, reel_id, v_pid, resource_type=v_rtype)
+            if t_pid:
+                _cloudinary_destroy_if_unreferenced(conn, reel_id, t_pid, resource_type="image")
+
             return {"deleted": reel_id}
 
     conn = sqlite_connect(readonly=False)
